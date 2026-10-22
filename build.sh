@@ -15,6 +15,18 @@ for arg in "$@"; do
     ADDITIONAL_DEFINES="$ADDITIONAL_DEFINES -D$arg"
 done
 
+# OpenCV selection (dev PC): /usr/local may hold a CUDA-built OpenCV whose
+# config cannot be consumed by find_package. Override with OPENCV_DIR=<dir with
+# OpenCVConfig.cmake>. Otherwise, if the distro OpenCV exists (x86_64 dev PC),
+# use it. On Pi/ARM that path does not exist, so nothing changes there.
+if [ -z "$OPENCV_DIR" ] && [ -f /usr/lib/x86_64-linux-gnu/cmake/opencv4/OpenCVConfig.cmake ]; then
+    OPENCV_DIR=/usr/lib/x86_64-linux-gnu/cmake/opencv4
+fi
+if [ -n "$OPENCV_DIR" ]; then
+    echo "build.sh: using OpenCV_DIR=$OPENCV_DIR"
+    ADDITIONAL_DEFINES="$ADDITIONAL_DEFINES -DOpenCV_DIR=$OPENCV_DIR"
+fi
+
 rm -rf ./build
 mkdir build
 cd build

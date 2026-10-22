@@ -51,3 +51,6 @@ installed under `~/.local`). The MI48 sensor is accessed over serial.
 `src/` — `main.cpp`, `ir_camera/`, `de_common/` (vendored), `defines.hpp`,
 `version.hpp`. `res/` — demo assets. `README.md` — full architecture
 write-up including the virtual device chain diagram.
+
+## OpenCV selection (dev PC)
+`./build.sh` auto-uses the distro OpenCV (`/usr/lib/x86_64-linux-gnu/cmake/opencv4`) when present, because the CUDA-built OpenCV in `/usr/local` breaks `find_package`. Override with the `OPENCV_DIR` env variable (directory containing `OpenCVConfig.cmake`), e.g. `OPENCV_DIR=/usr/local/lib/cmake/opencv4 ./build.sh`. The distro path does not exist on Pi/ARM, so Pi builds are unchanged.
