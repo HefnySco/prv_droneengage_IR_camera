@@ -6,7 +6,7 @@
 #include "../de_common/de_databus/messages.hpp"
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/helpers/helpers.hpp"
-#include "../de_common/helpers/overlay_target.hpp"
+#include "../de_common/de_libs/overlay_target.hpp"
 #include "../version.hpp"
 #include "ir_camera.hpp"
 #include "ir_camera_main.hpp"

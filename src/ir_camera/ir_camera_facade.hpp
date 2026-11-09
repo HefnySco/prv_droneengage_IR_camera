@@ -6,7 +6,7 @@
 
 using Json_de = nlohmann::json;
 
-#include "../de_common/helpers/obs.hpp"
+#include "../de_common/de_libs/obs.hpp"
 
 #include "../de_common/de_databus/de_facade_base.hpp"
 #include "../de_common/de_databus/messages.hpp"
