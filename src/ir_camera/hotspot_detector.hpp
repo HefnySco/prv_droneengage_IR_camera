@@ -31,7 +31,7 @@
 
 #include <opencv2/opencv.hpp>
 
-#include "../de_common/helpers/obs.hpp"
+#include "../de_common/de_libs/obs.hpp"
 
 namespace de
 {

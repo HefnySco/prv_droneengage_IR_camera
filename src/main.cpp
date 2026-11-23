@@ -15,6 +15,8 @@
 #include "./de_common/de_databus/udpClient.hpp"
 #include "./de_common/de_databus/de_module.hpp"
 #include "./de_common/de_databus/de_facade_base.hpp"
+#include "./de_common/helpers/de_sim_gate.hpp"
+#include "./de_common/de_sim/de_sim_context.hpp"
 #include "ir_camera/ir_camera_main.hpp"
 #include "ir_camera/ir_camera_andruav_message_parser.hpp"
 
@@ -269,6 +271,17 @@ void init (int argc, char *argv[])
     cConfigFile.initConfigFile (configName.c_str());
     cLocalConfigFile.InitConfigFile (localConfigName.c_str());
 
+    // GL-0386: stop here when the build mode and the sim block disagree -
+    // a production de_ir_camera must not run with sim.enabled true, and
+    // a sim de_ir_camera_sim must not run without it.
+    de::sim::verifyStartup(cConfigFile.GetConfigJSON());
+
+#if DE_SIM_BUILD
+    // GL-0386: the one place that loads the "sim" block - every other
+    // component asks de::sim::context() for seed/unit/feed/truth_path
+    de::sim::context().load(cConfigFile.GetConfigJSON());
+#endif
+
     ModuleKey = cLocalConfigFile.getStringField("module_key");
     if (ModuleKey=="")
     {
@@ -308,7 +321,7 @@ void quit_handler( int sig )
     exit_me = true;
 }
 
-int main (int argc, char *argv[]) 
+int moduleMain (int argc, char *argv[])
 {
 	#ifdef DDEBUG
         std::cout << _INFO_CONSOLE_BOLD_TEXT << " ========================== DDEBUG ENABLED =========================="   << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -335,3 +348,14 @@ int main (int argc, char *argv[])
     // Clean exit
     return 0;
 }
+
+
+#if !DE_SIM_BUILD
+// The production entry point exists in a production build only. In a sim
+// build this file still provides moduleMain(); main_sim.cpp holds main().
+DE_EXPECT_SIM(false);
+int main (int argc, char *argv[])
+{
+    return moduleMain(argc, argv);
+}
+#endif

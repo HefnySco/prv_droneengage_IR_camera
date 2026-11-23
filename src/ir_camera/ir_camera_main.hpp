@@ -8,7 +8,7 @@
 #include "../de_common/helpers/json_nlohmann.hpp"
 #include "ir_camera.hpp"
 #include "ir_camera_facade.hpp"
-#include "../de_common/helpers/track_manager.hpp"
+#include "../de_common/de_libs/track_manager.hpp"
 
 using Json_de = nlohmann::json;
 

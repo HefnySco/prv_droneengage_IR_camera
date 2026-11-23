@@ -10,7 +10,7 @@
 #include <string>
 
 #include "../src/ir_camera/hotspot_detector.hpp"
-#include "../src/de_common/helpers/track_manager.hpp"
+#include "../src/de_common/de_libs/track_manager.hpp"
 
 #define ASSERT_TRUE(condition) \
     do { \

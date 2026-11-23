@@ -34,7 +34,7 @@ set(VERSION_FILE "${CMAKE_SOURCE_DIR}/.version")
 # Manually set major, minor, and bugfix versions (you can change these)
 set(MAJOR_VERSION 0)
 set(MINOR_VERSION 11)
-set(BUGFIX_VERSION 0)
+set(BUGFIX_VERSION 1)
 
 if(EXISTS ${VERSION_FILE})
     file(READ ${VERSION_FILE} CURRENT_VERSION)
@@ -143,8 +143,16 @@ add_compile_definitions(
 )
 
 
+option(DE_SIM_BUILD "Also build de_ir_camera_sim, the sim-mode ir camera module" OFF)
+
 # Gather all source files
 file(GLOB folder_src "./src/*.cpp")
+# main_sim.cpp is the sim-only entry point; the production file list must
+# not see it (its DE_EXPECT_SIM(true) marks the boundary if it is).
+# The glob may store the path in a form list(REMOVE_ITEM) does not match
+# literally, so filter on the file name suffix.
+list(FILTER folder_src EXCLUDE REGEX "main_sim\\.cpp$")
+file(GLOB folder_de_sim "./src/de_common/de_sim/*.cpp")
 file(GLOB folder_camera "./src/ir_camera/*.cpp")
 file(GLOB folder_uavos "./src/de_common/*.cpp")
 file(GLOB folder_uavos1 "./src/de_common/de_databus/*.cpp")
@@ -171,5 +179,29 @@ set_target_properties( OUTPUT_BINARY
                 PROPERTIES 
                     OUTPUT_NAME "de_ir_camera"
                 )
+
+
+# The sim build (GL-0386): same sources plus the sim entry point and the
+# de_common sim layer, with DE_SIM_BUILD=1 scoped to this target only.
+# The mi48 link stays: SerialCommandSender sits inside ir_camera.cpp -
+# the thermal source seam task (GL-0387) decides if the sim target can
+# drop it.
+if(DE_SIM_BUILD)
+
+add_executable( OUTPUT_BINARY_SIM ${files} ${folder_de_sim} "${CMAKE_CURRENT_SOURCE_DIR}/src/main_sim.cpp")
+
+target_link_libraries(OUTPUT_BINARY_SIM Threads::Threads ${OpenCV_LIBS} mi48::mi48_static serialport)
+
+target_compile_definitions(OUTPUT_BINARY_SIM PRIVATE
+    DE_SIM_BUILD=1
+    $<$<BOOL:${DDEBUG}>:DDEBUG>
+)
+
+set_target_properties( OUTPUT_BINARY_SIM
+                PROPERTIES
+                    OUTPUT_NAME "de_ir_camera_sim"
+                )
+
+endif()
 
 message ("${Yellow}=========================================================================${ColourReset}")
