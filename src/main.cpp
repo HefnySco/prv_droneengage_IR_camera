@@ -170,7 +170,7 @@ void initArguments (int argc, char *argv[])
         {0, false, 0, 0}
     };
     // adding ':' means there is extra parameter needed
-    GetOptLong gopt(argc, argv, "c:vh",
+    GetOptLong gopt(argc, argv, "c:b:svoh",
                     options);
 
     /*
