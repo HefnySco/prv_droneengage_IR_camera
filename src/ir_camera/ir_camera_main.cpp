@@ -6,7 +6,11 @@
 #include "../de_common/de_databus/messages.hpp"
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/helpers/helpers.hpp"
+#include "../de_common/helpers/de_sim_gate.hpp"
 #include "../de_common/de_libs/overlay_target.hpp"
+#if DE_SIM_BUILD
+#include "../de_common/de_sim/de_truth_writer.hpp"
+#endif
 #include "../version.hpp"
 #include "ir_camera.hpp"
 #include "ir_camera_main.hpp"
@@ -463,7 +467,28 @@ void CIRCameraMain::onObservations(const de::ai::ObservationFrame& frame)
 {
   std::lock_guard<std::mutex> lock(m_track_mutex);
   if (!m_detection_enabled) return;
-  m_ir_camera_facade.sendObservations(std::string(""), m_track_manager.update(frame));
+  const de::ai::ObservationFrame confirmed = m_track_manager.update(frame);
+  m_ir_camera_facade.sendObservations(std::string(""), confirmed);
+
+#if DE_SIM_BUILD
+  // GL-0387: one truth row per reported obs, the SENSORS.md detection
+  // schema the Studio checks read. src is the world's sensors key for
+  // this camera ("camera"); lat/lng stay 0 - a thermal obs carries no
+  // geo position of its own.
+  for (const auto& obs : confirmed.obs)
+  {
+    Json_de extra = {
+        {"cls", obs.cls},
+        {"conf", obs.conf},
+        {"cam_id", confirmed.cam_id},
+        {"box", {obs.x, obs.y, obs.w, obs.h}}
+    };
+    if (obs.attrs.is_object()) extra["attrs"] = obs.attrs;
+    de::sim::truthWriter().writeDetection(
+        "camera", obs.has_trk ? std::to_string(obs.trk) : "",
+        0.0, 0.0, true, extra);
+  }
+#endif
 }
 
 void CIRCameraMain::onIRStatusChanged(const int& status)
