@@ -19,6 +19,7 @@
 #include "./de_common/de_sim/de_sim_context.hpp"
 #include "ir_camera/ir_camera_main.hpp"
 #include "ir_camera/ir_camera_andruav_message_parser.hpp"
+#include "ir_camera/thermal_source.hpp"
 
 
 
@@ -281,6 +282,12 @@ void init (int argc, char *argv[])
     // component asks de::sim::context() for seed/unit/feed/truth_path
     de::sim::context().load(cConfigFile.GetConfigJSON());
 #endif
+
+    // GL-0387: the production thermal source - MI48 on serial. A sim
+    // build adds its feed-driven driver in main_sim.cpp; the config key
+    // camera.thermal_driver picks between them through the factory.
+    de::ir_camera::CThermalSourceFactory::add(
+        "mi48", &de::ir_camera::createMI48ThermalSource);
 
     ModuleKey = cLocalConfigFile.getStringField("module_key");
     if (ModuleKey=="")

@@ -124,7 +124,10 @@ bool CIRCamera::init(const std::string& thermal_port,
     // output_video_device is already translated to full path in ir_camera_main.cpp
     // Note: This must be called AFTER RGB camera init to get correct dimensions
     if (!initTargetVirtualVideoDevice(output_video_device)) {
-        m_sender.close_port();
+        if (m_thermal_source) {
+            m_thermal_source->close();
+            m_thermal_source.reset();
+        }
         if (m_rgb_capture.isOpened()) {
             m_rgb_capture.release();
         }
@@ -138,42 +141,42 @@ bool CIRCamera::init(const std::string& thermal_port,
 }
 
 bool CIRCamera::initThermalCamera(const std::string& thermal_port) {
+    // GL-0387: the temperature source comes from the factory by driver
+    // name; camera.thermal_driver absent keeps the production default
+    std::string driver_name = "mi48";
+    {
+        const Json_de jsonConfig = de::CConfigFile::getInstance().GetConfigJSON();
+        if (jsonConfig.contains("camera") && jsonConfig["camera"].is_object()) {
+            const auto& camera = jsonConfig["camera"];
+            if (camera.contains("thermal_driver") && camera["thermal_driver"].is_string()) {
+                driver_name = camera["thermal_driver"].get<std::string>();
+            }
+        }
+    }
+
     std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_
-              << "Thermal Camera Port:" << _LOG_CONSOLE_BOLD_TEXT << thermal_port
+              << "Thermal Camera Driver:" << _LOG_CONSOLE_BOLD_TEXT << driver_name
+              << _LOG_CONSOLE_BOLD_TEXT << " Port:" << _LOG_CONSOLE_BOLD_TEXT << thermal_port
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
-    if (!m_sender.open_port(thermal_port)) {
-        std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Failed to open thermal port: "
-                  << _INFO_CONSOLE_BOLD_TEXT << thermal_port 
+    std::string driver_error;
+    if (!CThermalSourceFactory::create(driver_name, m_thermal_source, driver_error)) {
+        std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Failed to create thermal source: "
+                  << _INFO_CONSOLE_BOLD_TEXT << driver_error
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
         return false;
     }
 
-    if (!m_sender.initialize_camera(true)) {
-        std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Failed to initialize thermal camera"
-                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
-        return false;
-    }
-
-    m_sender.send_and_receive_serial_command();
-    int camera_type;
-    m_sender.get_senxor_type(camera_type);
-
-    // Register frame callback using lambda to capture 'this'
-    m_sender.register_frame_callback(
+    if (!m_thermal_source->open(thermal_port,
         [this](const std::vector<float>& temperatures, const uint16_t rows, const uint16_t cols) {
             this->onThermalFrame(temperatures, rows, cols);
-        }
-    );
-
-    // Start thermal streaming in background thread
-    m_thermal_thread = std::thread([this]() {
-        m_sender.start_stream(true);
-        m_sender.loop_on_read();
-    });
-
-    std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "Thermal camera initialized successfully"
-              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        })) {
+        std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Failed to open thermal source: "
+                  << _INFO_CONSOLE_BOLD_TEXT << driver_name
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        m_thermal_source.reset();
+        return false;
+    }
 
     return true;
 }
@@ -286,19 +289,13 @@ bool CIRCamera::uninit() {
     // Stop processing first
     stop();
 
-    // Stop thermal camera streaming BEFORE closing port
-    std::cout << _INFO_CONSOLE_TEXT << "Stopping thermal streaming..." << _NORMAL_CONSOLE_TEXT_ << std::endl;
-    m_sender.stop_loop();
-    
-    // Wait for thermal thread to finish
-    if (m_thermal_thread.joinable()) {
-        std::cout << _INFO_CONSOLE_TEXT << "Waiting for thermal thread to finish..." << _NORMAL_CONSOLE_TEXT_ << std::endl;
-        m_thermal_thread.join();
-        std::cout << _SUCCESS_CONSOLE_TEXT_ << "Thermal thread finished cleanly" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    // Stop the thermal source (stops the stream, joins its thread,
+    // releases the device)
+    if (m_thermal_source) {
+        std::cout << _INFO_CONSOLE_TEXT << "Stopping thermal streaming..." << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        m_thermal_source->close();
+        m_thermal_source.reset();
     }
-    
-    // Close serial port last
-    m_sender.close_port();
     
     // Release RGB camera if opened
     if (m_rgb_capture.isOpened()) {
@@ -353,7 +350,9 @@ void CIRCamera::clearCameraOverlayShapes() {
 }
 
 void CIRCamera::start() {
-    if (m_thermal_port.empty()) {
+    // GL-0387: a source may not need a port (the sim feed driver), so
+    // the guard is the created source, not the port string
+    if (!m_thermal_source) {
         return;
     }
 

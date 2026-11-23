@@ -5,10 +5,11 @@
 #include <thread>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
-#include "serial_mi48.hpp"
+#include "thermal_source.hpp"
 #include "hotspot_detector.hpp"
 
 #define DEF_CAMERA_ORIENTATION_DEG_0 0
@@ -167,8 +168,10 @@ private:
     bool initRGBCamera(const std::string& source_video_device);
     std::atomic<bool> m_process{false};
     std::string m_thermal_port;
-    
-    SerialCommandSender m_sender;
+
+    // GL-0387: the temperature source (MI48 serial or the sim feed
+    // driver), picked by camera.thermal_driver through the factory
+    std::unique_ptr<CThermalSource> m_thermal_source;
     CCallBack_IRCamera* m_callback_camera;
     
     std::string m_output_video_path;
@@ -187,7 +190,6 @@ private:
     uint32_t m_target_fps = 30;
     
     std::thread m_framesThread;
-    std::thread m_thermal_thread;
     
     uint16_t m_frames_to_skip_between_messages = 3;
 
