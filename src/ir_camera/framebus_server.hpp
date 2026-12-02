@@ -163,22 +163,44 @@ private:
         uint32_t format = 0;
     };
 
+    /**
+     * True when a live process accepts connections on @p path. A second
+     * de_ir_camera started with the same socket dir must not unlink the
+     * sockets of the running one: the running instance would keep its
+     * rings but no consumer could ever reach them again.
+     */
+    static bool socketIsServed(const struct sockaddr_un& addr)
+    {
+        int probe = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        if (probe < 0) return false;
+        const bool served = ::connect(probe, reinterpret_cast<const struct sockaddr*>(&addr),
+                                      sizeof(addr)) == 0;
+        ::close(probe);
+        return served;
+    }
+
     int createListenSocket(const std::string& path)
     {
-        ::unlink(path.c_str());  // stale socket from a crashed run
-
-        int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-        if (fd < 0) return -1;
-
         struct sockaddr_un addr {};
         addr.sun_family = AF_UNIX;
         if (path.size() >= sizeof(addr.sun_path))
         {
             std::cerr << "framebus server: socket path too long: " << path << std::endl;
-            ::close(fd);
             return -1;
         }
         std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
+
+        if (socketIsServed(addr))
+        {
+            std::cerr << "framebus server: " << path
+                      << " is served by another running process - not taking it over"
+                      << std::endl;
+            return -1;
+        }
+        ::unlink(path.c_str());  // stale socket from a crashed run
+
+        int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) return -1;
 
         if (::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0)
         {
@@ -258,6 +280,13 @@ private:
     {
         const std::string& channel_name = channel.name;
         channel_wire::FrameBusChannelRequest request {};
+        if (closedBeforeRequest(client_fd, 5000))
+        {
+            // a liveness probe (socketIsServed) from another instance -
+            // not an error, no log line
+            ::close(client_fd);
+            return;
+        }
         if (!readFull(client_fd, &request, sizeof(request), 5000)
             || request.magic != channel_wire::kMagicChannelRequest)
         {
@@ -311,6 +340,19 @@ private:
             }
         }
         ::close(client_fd);
+    }
+
+    /** True when the peer closed the connection without sending a byte. */
+    static bool closedBeforeRequest(int fd, int timeout_ms)
+    {
+        struct pollfd pfd { fd, POLLIN, 0 };
+        if (::poll(&pfd, 1, timeout_ms) <= 0) return false;
+        uint8_t byte = 0;
+        ssize_t n;
+        do {
+            n = ::recv(fd, &byte, 1, MSG_PEEK);
+        } while (n < 0 && errno == EINTR);
+        return n == 0;
     }
 
     static bool readFull(int fd, void* buffer, size_t bytes, int timeout_ms)

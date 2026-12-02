@@ -331,13 +331,22 @@ bool CIRCamera::initFrameBusProducer() {
         m_framebus_fused_ring.stop();
         return false;
     }
-    m_framebus_server->addChannel("thermal", &m_framebus_thermal_ring,
+    const bool thermal_ok = m_framebus_server->addChannel("thermal", &m_framebus_thermal_ring,
                                   thermal_width, thermal_height,
                                   de::framebus::FRAME_FORMAT_I420);
-    m_framebus_server->addChannel("fused", &m_framebus_fused_ring,
+    const bool fused_ok = m_framebus_server->addChannel("fused", &m_framebus_fused_ring,
                                   static_cast<uint32_t>(m_image_width),
                                   static_cast<uint32_t>(m_image_height),
                                   de::framebus::FRAME_FORMAT_I420);
+    if (!thermal_ok || !fused_ok) {
+        // most likely a second instance with the same framebus socket_dir;
+        // the running instance keeps its sockets
+        std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Frame bus: cannot serve the channel sockets in "
+                  << m_framebus_socket_dir << " - frame bus output disabled"
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        stopFrameBusProducer();
+        return false;
+    }
 
     std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "Frame bus producer serving "
               << _INFO_CONSOLE_BOLD_TEXT << m_framebus_socket_dir << "/thermal.sock"
