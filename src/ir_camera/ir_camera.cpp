@@ -54,6 +54,24 @@ bool CIRCamera::init(const std::string& thermal_port,
         m_hotspot_config.max_spots    = h.value("max_spots", m_hotspot_config.max_spots);
         m_hotspot_config.cold_enabled = h.value("coldspot_enabled", m_hotspot_config.cold_enabled);
     }
+    if (jsonConfig.contains("thermal_reconnect") && jsonConfig["thermal_reconnect"].is_object()) {
+        const auto& reconnect = jsonConfig["thermal_reconnect"];
+        m_thermal_reconnect_config.stall_timeout_ms = reconnect.value("stall_timeout_ms", m_thermal_reconnect_config.stall_timeout_ms);
+        m_thermal_reconnect_config.backoff_min_ms = reconnect.value("backoff_min_ms", m_thermal_reconnect_config.backoff_min_ms);
+        m_thermal_reconnect_config.backoff_max_ms = reconnect.value("backoff_max_ms", m_thermal_reconnect_config.backoff_max_ms);
+    }
+    m_thermal_reconnect_config.stall_timeout_ms = std::max<uint32_t>(1, m_thermal_reconnect_config.stall_timeout_ms);
+    m_thermal_reconnect_config.backoff_min_ms = std::max<uint32_t>(1, m_thermal_reconnect_config.backoff_min_ms);
+    m_thermal_reconnect_config.backoff_max_ms = std::max<uint32_t>(m_thermal_reconnect_config.backoff_min_ms,
+                                                                    m_thermal_reconnect_config.backoff_max_ms);
+    std::cout << _LOG_CONSOLE_BOLD_TEXT << "thermal_reconnect: stall_timeout_ms="
+              << _INFO_CONSOLE_BOLD_TEXT << m_thermal_reconnect_config.stall_timeout_ms
+              << _LOG_CONSOLE_BOLD_TEXT << " backoff_min_ms="
+              << _INFO_CONSOLE_BOLD_TEXT << m_thermal_reconnect_config.backoff_min_ms
+              << _LOG_CONSOLE_BOLD_TEXT << " backoff_max_ms="
+              << _INFO_CONSOLE_BOLD_TEXT << m_thermal_reconnect_config.backoff_max_ms
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+
     if (jsonConfig.contains("cam_id") && jsonConfig["cam_id"].is_string() && !jsonConfig["cam_id"].get<std::string>().empty()) {
         m_cam_id = jsonConfig["cam_id"].get<std::string>();
     }
@@ -160,12 +178,30 @@ bool CIRCamera::initThermalCamera(const std::string& thermal_port) {
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
     std::string driver_error;
-    if (!CThermalSourceFactory::create(driver_name, m_thermal_source, driver_error)) {
+    std::unique_ptr<CThermalSource> initial_source;
+    if (!CThermalSourceFactory::create(driver_name, initial_source, driver_error)) {
         std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Failed to create thermal source: "
                   << _INFO_CONSOLE_BOLD_TEXT << driver_error
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
         return false;
     }
+
+    // GL-0406: every driver sits behind the same reconnecting source.
+    // A fresh driver instance is created for each retry, so a serial
+    // driver does not have to survive its own failed open state.
+    CThermalSourceCreator source_creator = [driver_name]() -> std::unique_ptr<CThermalSource> {
+        std::unique_ptr<CThermalSource> source;
+        std::string create_error;
+        if (!CThermalSourceFactory::create(driver_name, source, create_error)) {
+            return nullptr;
+        }
+        return source;
+    };
+
+    m_thermal_source = std::unique_ptr<CThermalSource>(
+        new CThermalSourceSupervisor(std::move(initial_source),
+                                     source_creator,
+                                     m_thermal_reconnect_config));
 
     if (!m_thermal_source->open(thermal_port,
         [this](const std::vector<float>& temperatures, const uint16_t rows, const uint16_t cols) {

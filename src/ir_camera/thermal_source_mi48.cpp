@@ -9,6 +9,7 @@
  * stop the loop, join the thread, close the port.
  */
 
+#include <atomic>
 #include <iostream>
 #include <thread>
 
@@ -51,9 +52,11 @@ public:
 
         m_sender.register_frame_callback(callback);
 
+        m_stream_active = true;
         m_thermal_thread = std::thread([this]() {
             m_sender.start_stream(true);
             m_sender.loop_on_read();
+            m_stream_active = false;
         });
 
         std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "Thermal camera initialized successfully"
@@ -63,6 +66,7 @@ public:
 
     void close () override
     {
+        m_stream_active = false;
         m_sender.stop_loop();
 
         if (m_thermal_thread.joinable())
@@ -77,8 +81,14 @@ public:
         m_sender.close_port();
     }
 
+    bool isStreamActive () const override
+    {
+        return m_stream_active.load();
+    }
+
 private:
     SerialCommandSender m_sender;
+    std::atomic<bool> m_stream_active {false};
     std::thread m_thermal_thread;
 };
 

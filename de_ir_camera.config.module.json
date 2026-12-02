@@ -41,6 +41,14 @@
     // Startup state of hotspot detection (obs 6546). Absent = true. Runtime control: 6528 a=4 enable, 2 stop, 3 pause
     "detection_enabled": true,
 
+    // Thermal sensor reconnect supervision. The supervisor reopens the
+    // thermal source when frames stop or the driver's read loop ends.
+    "thermal_reconnect": {
+        "stall_timeout_ms": 3000,  // no frames for this long means sensor loss
+        "backoff_min_ms": 1000,    // first reconnect delay; doubles after failed opens
+        "backoff_max_ms": 10000    // longest reconnect delay
+    },
+
     // Hotspot detection on the temperature matrix
     "hotspot": {
         "min_delta_c": 8.0,       // contrast above the frame median (below it for coldspots)

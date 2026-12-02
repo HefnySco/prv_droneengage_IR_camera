@@ -102,6 +102,7 @@ This creates 5 virtual devices with named labels. Modules reference these labels
 - **V4L2 Output**: Writes the fused video frame to a virtual video device for consumption by other modules
 - **Calibration**: Interactive calibration for thermal-to-RGB alignment (scale, offset, rotation, alpha)
 - **Temporal Smoothing**: Optional rolling-average filter for thermal frame noise reduction
+- **Automatic Thermal Reconnect**: Reopens the MI48 source with bounded back-off when frames stop or the serial read loop exits; recovery is logged with a reconnect count
 - **Camera Orientation**: Supports 0/90/180/270 degree orientation and flip for different mount positions
 
 ## Architecture
@@ -198,7 +199,7 @@ Configuration is in `de_ir_camera.config.module.json`. Key sections:
 
 | Section | Field | Description |
 |---------|-------|-------------|
-| `camera` | `source_ir_port` | Serial port for MI48 thermal sensor (e.g. `/dev/ttyACM0`) |
+| `camera` | `source_ir_port` | Serial port for MI48 thermal sensor (e.g. `/dev/ttyACM0`). Prefer the stable `/dev/serial/by-id/...` path when udev provides one: after an unplug/replug the sensor can re-enumerate to a new minor (`ttyACM1`) if the old port was still open, and a fixed `/dev/ttyACM0` then never comes back |
 | `camera` | `source_video_device` | RGB camera V4L2 device (e.g. `/dev/video0`) |
 | `camera` | `output_video_device_name` | Virtual video device name for fused output (e.g. `DE-TRK`) |
 | `camera` | `no_display` | Disable live display window |
@@ -208,6 +209,7 @@ Configuration is in `de_ir_camera.config.module.json`. Key sections:
 | `tracking` | `camera_orientation` | Mount rotation: 0=0deg, 1=90deg, 2=180deg, 3=270deg |
 | `tracking` | `camera_flipped` | Mirror image horizontally |
 | `tracking` | `tracking_camera_direction` | Mount direction: 0=none, 1=front, 2=back, 3=down, 4=up |
+| `thermal_reconnect` | `stall_timeout_ms`, `backoff_min_ms`, `backoff_max_ms` | Reopen the thermal source after a frame stall or stream exit; defaults 3000/1000/10000 ms, with the delay doubling up to the maximum |
 | `hotspot` | `min_delta_c`, `min_temp_c`, `min_area_px`, `max_spots`, `coldspot_enabled` | Blob detection on the temperature matrix |
 | `track` | `confirm_hits`, `max_misses`, `iou_min`, `min_conf` | Confirms spots as tracks (stable `trk`) |
 | `advanced_tracking` | `frames_to_skip_between_messages` | Throttle for the de_camera hot/cold marker overlay |

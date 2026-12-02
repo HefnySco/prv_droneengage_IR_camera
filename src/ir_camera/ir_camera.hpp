@@ -193,6 +193,9 @@ private:
     
     uint16_t m_frames_to_skip_between_messages = 3;
 
+    // thermal source reconnect supervision
+    ThermalReconnectConfig m_thermal_reconnect_config;
+
     // hotspot observations
     de::ir_camera::HotspotConfig m_hotspot_config;
     std::string m_cam_id = "DE-THERMAL";
