@@ -13,6 +13,7 @@
 #include "../de_common/helpers/helpers.hpp"
 #include "../de_common/de_databus/configFile.hpp"
 #include "ir_camera.hpp"
+#include "framebus_server.hpp"
 #include "video.hpp"
 
 #include "../de_common/de_databus/messages.hpp"
@@ -74,6 +75,25 @@ bool CIRCamera::init(const std::string& thermal_port,
               << _LOG_CONSOLE_BOLD_TEXT << " backoff_max_ms="
               << _INFO_CONSOLE_BOLD_TEXT << m_thermal_reconnect_config.backoff_max_ms
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
+
+    if (jsonConfig.contains("framebus") && jsonConfig["framebus"].is_object()) {
+        const auto& framebus = jsonConfig["framebus"];
+        m_framebus_enabled = framebus.value("enabled", m_framebus_enabled);
+        m_framebus_socket_dir = framebus.value("socket_dir", m_framebus_socket_dir);
+        m_framebus_thermal_scale = framebus.value("thermal_scale", m_framebus_thermal_scale);
+        m_framebus_slot_count = framebus.value("slot_count", m_framebus_slot_count);
+    }
+    m_framebus_thermal_scale = std::max<uint32_t>(1, m_framebus_thermal_scale);
+    m_framebus_slot_count = std::max<uint32_t>(2, m_framebus_slot_count);
+    if (m_framebus_enabled) {
+        std::cout << _LOG_CONSOLE_BOLD_TEXT << "framebus producer: socket_dir="
+                  << _INFO_CONSOLE_BOLD_TEXT << m_framebus_socket_dir
+                  << _LOG_CONSOLE_BOLD_TEXT << " thermal_scale="
+                  << _INFO_CONSOLE_BOLD_TEXT << m_framebus_thermal_scale
+                  << _LOG_CONSOLE_BOLD_TEXT << " slot_count="
+                  << _INFO_CONSOLE_BOLD_TEXT << m_framebus_slot_count
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    }
 
     if (jsonConfig.contains("cam_id") && jsonConfig["cam_id"].is_string() && !jsonConfig["cam_id"].get<std::string>().empty()) {
         m_cam_id = jsonConfig["cam_id"].get<std::string>();
@@ -238,6 +258,134 @@ bool CIRCamera::initThermalCamera(const std::string& thermal_port) {
     return true;
 }
 
+bool CIRCamera::resolveOutputGeometry() {
+    // Non-blocking: false until the first thermal frame lands. Callers
+    // either wait in a loop (the v4l2 device setup, as before) or retry
+    // on every processing pass (the frame-bus producer).
+    if (!g_frame_ready) {
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_frame_mutex);
+        m_thermal_width = g_thermal_frame.cols;
+        m_thermal_height = g_thermal_frame.rows;
+    }
+
+    // Determine output dimensions based on mode
+    if (m_dual_camera_enabled
+        && (m_rgb_source_is_frame_bus || m_rgb_capture.isOpened())) {
+        // Use RGB frame dimensions for dual camera mode
+        m_image_width = m_rgb_width;
+        m_image_height = m_rgb_height;
+    } else {
+        // Use IR camera dimensions for IR-only mode
+        m_image_width = m_thermal_width;
+        m_image_height = m_thermal_height;
+    }
+
+    // the I420 byte count belongs to the geometry, not to the v4l2
+    // device: the fused frame-bus ring uses it too
+    m_yuv_frame_size = m_image_width * m_image_height * 3 / 2;
+
+    return true;
+}
+
+bool CIRCamera::initFrameBusProducer() {
+    // "thermal" ring: the upright colour-mapped thermal image at the
+    // sensor resolution scaled up. I420 asks for even dimensions.
+    const uint32_t thermal_width = static_cast<uint32_t>(m_thermal_width * m_framebus_thermal_scale) & ~1u;
+    const uint32_t thermal_height = static_cast<uint32_t>(m_thermal_height * m_framebus_thermal_scale) & ~1u;
+    if (thermal_width == 0 || thermal_height == 0) return false;
+    m_framebus_thermal_width = thermal_width;
+    m_framebus_thermal_height = thermal_height;
+
+    de::framebus::CFrameBusProducer::Config thermal_config;
+    thermal_config.width = thermal_width;
+    thermal_config.height = thermal_height;
+    thermal_config.format = de::framebus::FRAME_FORMAT_I420;
+    thermal_config.slot_count = m_framebus_slot_count;
+    if (!m_framebus_thermal_ring.start(thermal_config)) {
+        std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Frame bus: cannot start the thermal ring"
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        return false;
+    }
+
+    // "fused" ring: the same image the v4l2loopback device gets
+    de::framebus::CFrameBusProducer::Config fused_config;
+    fused_config.width = static_cast<uint32_t>(m_image_width);
+    fused_config.height = static_cast<uint32_t>(m_image_height);
+    fused_config.format = de::framebus::FRAME_FORMAT_I420;
+    fused_config.slot_count = m_framebus_slot_count;
+    if (!m_framebus_fused_ring.start(fused_config)) {
+        std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Frame bus: cannot start the fused ring"
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        m_framebus_thermal_ring.stop();
+        return false;
+    }
+
+    m_framebus_server = std::unique_ptr<CFrameBusChannelServer>(new CFrameBusChannelServer());
+    if (!m_framebus_server->start(m_framebus_socket_dir)) {
+        m_framebus_server.reset();
+        m_framebus_thermal_ring.stop();
+        m_framebus_fused_ring.stop();
+        return false;
+    }
+    m_framebus_server->addChannel("thermal", &m_framebus_thermal_ring,
+                                  thermal_width, thermal_height,
+                                  de::framebus::FRAME_FORMAT_I420);
+    m_framebus_server->addChannel("fused", &m_framebus_fused_ring,
+                                  static_cast<uint32_t>(m_image_width),
+                                  static_cast<uint32_t>(m_image_height),
+                                  de::framebus::FRAME_FORMAT_I420);
+
+    std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "Frame bus producer serving "
+              << _INFO_CONSOLE_BOLD_TEXT << m_framebus_socket_dir << "/thermal.sock"
+              << _LOG_CONSOLE_BOLD_TEXT << " (" << thermal_width << "x" << thermal_height << ")"
+              << _LOG_CONSOLE_BOLD_TEXT << " and " << _INFO_CONSOLE_BOLD_TEXT
+              << m_framebus_socket_dir << "/fused.sock"
+              << _LOG_CONSOLE_BOLD_TEXT << " (" << m_image_width << "x" << m_image_height << ")"
+              << _LOG_CONSOLE_BOLD_TEXT << " I420"
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    return true;
+}
+
+void CIRCamera::stopFrameBusProducer() {
+    if (m_framebus_server) {
+        m_framebus_server->stop();
+        m_framebus_server.reset();
+    }
+    // stop() publishes kSeqProducerGone so consumers see the end at once
+    if (m_framebus_thermal_ring.running()) m_framebus_thermal_ring.stop();
+    if (m_framebus_fused_ring.running()) m_framebus_fused_ring.stop();
+}
+
+void CIRCamera::publishThermalRingFrame(const cv::Mat& thermal_bgr) {
+    if (!m_framebus_thermal_ring.running() || thermal_bgr.empty()) return;
+
+    cv::Mat scaled;
+    cv::resize(thermal_bgr, scaled,
+               cv::Size(m_framebus_thermal_width, m_framebus_thermal_height),
+               0, 0, cv::INTER_NEAREST);
+
+    cv::Mat i420;
+    cv::cvtColor(scaled, i420, cv::COLOR_BGR2YUV_I420);
+    if (!i420.isContinuous()) return;
+
+    m_framebus_thermal_ring.writeFrame(i420.data,
+                                       static_cast<uint32_t>(i420.total() * i420.elemSize()),
+                                       m_framebus_thermal_width,
+                                       get_time_usec_monotonic());
+}
+
+void CIRCamera::publishFusedRingFrame(const uint8_t* i420_data, size_t i420_len) {
+    if (!m_framebus_fused_ring.running() || i420_data == nullptr) return;
+
+    m_framebus_fused_ring.writeFrame(i420_data, static_cast<uint32_t>(i420_len),
+                                     static_cast<uint32_t>(m_image_width),
+                                     get_time_usec_monotonic());
+}
+
 bool CIRCamera::initTargetVirtualVideoDevice(const std::string& output_video_device) {
     m_virtual_device_opened = false;
 
@@ -267,41 +415,22 @@ bool CIRCamera::initTargetVirtualVideoDevice(const std::string& output_video_dev
               << _LOG_CONSOLE_BOLD_TEXT << m_output_video_path
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
-    // Wait for first frame to get dimensions
+    // Wait for the first frame so the dimensions are known
     int wait_count = 0;
     while (!g_frame_ready && wait_count < 50) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         wait_count++;
     }
 
-    if (!g_frame_ready) {
+    if (!resolveOutputGeometry()) {
         std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Timeout waiting for first thermal frame"
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
         close(m_video_fd);
         return false;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(g_frame_mutex);
-        m_thermal_width = g_thermal_frame.cols;
-        m_thermal_height = g_thermal_frame.rows;
-    }
-
-    // Determine output dimensions based on mode
-    int output_width, output_height;
-    if (m_dual_camera_enabled
-        && (m_rgb_source_is_frame_bus || m_rgb_capture.isOpened())) {
-        // Use RGB frame dimensions for dual camera mode
-        output_width = m_rgb_width;
-        output_height = m_rgb_height;
-    } else {
-        // Use IR camera dimensions for IR-only mode
-        output_width = m_thermal_width;
-        output_height = m_thermal_height;
-    }
-    
-    m_image_width = output_width;
-    m_image_height = output_height;
+    const int output_width = m_image_width;
+    const int output_height = m_image_height;
 
     struct v4l2_format fmt = {0};
     fmt.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
@@ -327,7 +456,6 @@ bool CIRCamera::initTargetVirtualVideoDevice(const std::string& output_video_dev
               << _LOG_CONSOLE_BOLD_TEXT << " pixformat YUV420"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
-    m_yuv_frame_size = output_width * output_height * 3 / 2;
     m_virtual_device_opened = true;
     return true;
 }
@@ -370,6 +498,10 @@ bool CIRCamera::uninit() {
     if (m_virtual_device_opened || m_video_fd != -1) {
         destroyVirtualVideoDevice();
     }
+
+    // GL-0408: after the processing thread is joined, so no write
+    // touches a stopped ring. stop() publishes kSeqProducerGone.
+    stopFrameBusProducer();
     
     std::cout << _SUCCESS_CONSOLE_TEXT_ << "IR camera uninitialization complete" << _NORMAL_CONSOLE_TEXT_ << std::endl;
     return true;
@@ -616,6 +748,18 @@ void CIRCamera::processIRFrames() {
             continue;
         }
 
+        // GL-0408: the rings start lazily once the first frame fixes
+        // the geometry. Late start keeps init() non-blocking for
+        // sources that deliver their first frame only after startup.
+        if (m_framebus_enabled && !m_framebus_server) {
+            if (resolveOutputGeometry() && !initFrameBusProducer()) {
+                std::cerr << _ERROR_CONSOLE_BOLD_TEXT_
+                          << "Frame bus producer failed to start - continuing without it"
+                          << _NORMAL_CONSOLE_TEXT_ << std::endl;
+                m_framebus_enabled = false;  // do not retry every pass
+            }
+        }
+
         // Apply temporal averaging to visual frame if enabled
         cv::Mat display_frame = thermal_frame;
         if (m_temporal_averaging_enabled) {
@@ -629,6 +773,10 @@ void CIRCamera::processIRFrames() {
             // Convert back to original format
             averaged_float.convertTo(display_frame, thermal_frame.type());
         }
+
+        // GL-0408: publish the plain thermal image (averaged when
+        // enabled, upright, colour-mapped) before any marker drawing
+        publishThermalRingFrame(display_frame);
 
         // Find hot and cold points on thermal frame
         findHotColdPoints(thermal_frame, hot_point, cold_point, max_temp, min_temp);
@@ -708,11 +856,19 @@ void CIRCamera::processIRFrames() {
             }
         }
 
-        // Stream to V4L2 device
-        if (m_virtual_device_opened && !output_frame.empty()) {
+        // Stream to V4L2 device and the fused frame-bus ring. One
+        // I420 conversion feeds both sinks; each stays optional.
+        const bool fused_ring_active = m_framebus_fused_ring.running();
+        if ((m_virtual_device_opened || fused_ring_active) && !output_frame.empty()) {
             cv::cvtColor(output_frame, yuv_frame, cv::COLOR_BGR2YUV_I420);
-            
+
             if (yuv_frame.isContinuous() &&
+                yuv_frame.total() * yuv_frame.elemSize() == m_yuv_frame_size) {
+                publishFusedRingFrame(yuv_frame.data, m_yuv_frame_size);
+            }
+
+            if (m_virtual_device_opened &&
+                yuv_frame.isContinuous() &&
                 yuv_frame.total() * yuv_frame.elemSize() == m_yuv_frame_size) {
                 ssize_t bytes_written = write(m_video_fd, yuv_frame.data, m_yuv_frame_size);
                 if (bytes_written < 0) {
@@ -725,7 +881,7 @@ void CIRCamera::processIRFrames() {
                                   << " buffer full? Try reading from it." << std::endl;
                     }
                 }
-            } else {
+            } else if (m_virtual_device_opened) {
                 std::cerr << "Fatal Error: YUV frame is not continuous or has unexpected size ("
                           << yuv_frame.total() * yuv_frame.elemSize() << " vs "
                           << m_yuv_frame_size

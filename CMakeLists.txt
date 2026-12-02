@@ -34,7 +34,7 @@ set(VERSION_FILE "${CMAKE_SOURCE_DIR}/.version")
 # Manually set major, minor, and bugfix versions (you can change these)
 set(MAJOR_VERSION 0)
 set(MINOR_VERSION 11)
-set(BUGFIX_VERSION 9)
+set(BUGFIX_VERSION 10)
 
 
 # de_common sync check: the vendored submodule must contain the commit
@@ -212,7 +212,10 @@ file(GLOB folder_camera "./src/ir_camera/*.cpp")
 file(GLOB folder_uavos "./src/de_common/*.cpp")
 file(GLOB folder_uavos1 "./src/de_common/de_databus/*.cpp")
 file(GLOB folder_uavos2 "./src/de_common/helpers/*.cpp")
-set(files ${folder_src} ${folder_uavos} ${folder_uavos1} ${folder_uavos2} ${folder_camera})
+# GL-0408: the frame-bus producer side. The client and test-producer
+# translation units stay out - de_ir_camera only publishes rings.
+set(folder_framebus "./src/de_common/de_framebus/frame_bus_producer.cpp")
+set(files ${folder_src} ${folder_uavos} ${folder_uavos1} ${folder_uavos2} ${folder_camera} ${folder_framebus})
 
 # Add the executable target and link its libraries
 add_executable(OUTPUT_BINARY ${files})

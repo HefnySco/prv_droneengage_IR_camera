@@ -12,6 +12,8 @@
 #include "thermal_source.hpp"
 #include "hotspot_detector.hpp"
 #include "video.hpp"
+#include "../de_common/de_framebus/frame_bus_producer.hpp"
+#include "framebus_server.hpp"
 
 #define DEF_CAMERA_ORIENTATION_DEG_0 0
 #define DEF_CAMERA_ORIENTATION_DEG_90 1
@@ -131,6 +133,20 @@ private:
     // V4L2 output device setup (similar to camera module)
     bool initTargetVirtualVideoDevice(const std::string& output_video_device);
     void destroyVirtualVideoDevice();
+
+    // Output geometry shared by the v4l2loopback device and the fused
+    // frame-bus ring: RGB dimensions in dual mode, thermal otherwise.
+    // Waits for the first thermal frame so the dimensions are known.
+    bool resolveOutputGeometry();
+
+    // GL-0408 frame-bus producer: the "thermal" ring (upright
+    // colour-mapped thermal image, sensor resolution scaled up) and the
+    // "fused" ring (the image v4l2loopback gets). Served on this
+    // module's own channel sockets, independent of de_capture.
+    bool initFrameBusProducer();
+    void stopFrameBusProducer();
+    void publishThermalRingFrame(const cv::Mat& thermal_bgr);
+    void publishFusedRingFrame(const uint8_t* i420_data, size_t i420_len);
     
     // Thermal frame processing
     void onThermalFrame(const std::vector<float>& temperatures, 
@@ -226,6 +242,18 @@ private:
     bool m_temporal_averaging_enabled = false;
     int m_temporal_smooth_frames = 3;
     RollingAverageFilter m_temporal_filter;
+
+    // GL-0408 frame-bus producer state
+    bool m_framebus_enabled = false;
+    std::string m_framebus_socket_dir = "/tmp/de_ir_camera";
+    uint32_t m_framebus_thermal_scale = 4;
+    uint32_t m_framebus_slot_count = 4;
+    bool m_framebus_output_geometry_ready = false;
+    de::framebus::CFrameBusProducer m_framebus_thermal_ring;
+    de::framebus::CFrameBusProducer m_framebus_fused_ring;
+    std::unique_ptr<CFrameBusChannelServer> m_framebus_server;
+    uint32_t m_framebus_thermal_width = 0;
+    uint32_t m_framebus_thermal_height = 0;
 };
 
 }

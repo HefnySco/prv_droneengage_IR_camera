@@ -47,6 +47,19 @@
     // Startup state of hotspot detection (obs 6546). Absent = true. Runtime control: 6528 a=4 enable, 2 stop, 3 pause
     "detection_enabled": true,
 
+    // Frame-bus producer (GL-0408): publish the thermal and fused images
+    // as shared-memory rings on this module's own channel sockets - no
+    // v4l2loopback needed. Consumers (de_camera, de_tracker, de_perceive,
+    // de_consume) connect to <socket_dir>/thermal.sock and fused.sock with
+    // their standard frame-bus source. The v4l2loopback output above stays
+    // independent behind output_video_device_name / output_video_device.
+    "framebus": {
+        "enabled": true,
+        "socket_dir": "/tmp/de_ir_camera",
+        "thermal_scale": 4,  // integer upscale of the thermal sensor image; I420 needs even dimensions
+        "slot_count": 4      // ring slots per channel
+    },
+
     // Thermal sensor reconnect supervision. The supervisor reopens the
     // thermal source when frames stop or the driver's read loop ends.
     "thermal_reconnect": {

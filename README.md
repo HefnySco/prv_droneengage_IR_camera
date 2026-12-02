@@ -214,6 +214,10 @@ Configuration is in `de_ir_camera.config.module.json`. Key sections:
 | `tracking` | `camera_flipped` | Mirror image horizontally |
 | `tracking` | `tracking_camera_direction` | Mount direction: 0=none, 1=front, 2=back, 3=down, 4=up |
 | `thermal_reconnect` | `stall_timeout_ms`, `backoff_min_ms`, `backoff_max_ms` | Reopen the thermal source after a frame stall or stream exit; defaults 3000/1000/10000 ms, with the delay doubling up to the maximum |
+| `framebus` | `enabled` | Publish the thermal and fused images as frame-bus rings on this module's own channel sockets; default false |
+| `framebus` | `socket_dir` | Directory for the channel sockets `thermal.sock` and `fused.sock`; default `/tmp/de_ir_camera` |
+| `framebus` | `thermal_scale` | Integer upscale of the thermal sensor image on the `thermal` ring; default 4. I420 dimensions stay even |
+| `framebus` | `slot_count` | Ring slots per channel; default 4 |
 | `hotspot` | `min_delta_c`, `min_temp_c`, `min_area_px`, `max_spots`, `coldspot_enabled` | Blob detection on the temperature matrix |
 | `track` | `confirm_hits`, `max_misses`, `iou_min`, `min_conf` | Confirms spots as tracks (stable `trk`) |
 | `advanced_tracking` | `frames_to_skip_between_messages` | Throttle for the de_camera hot/cold marker overlay |
@@ -237,6 +241,19 @@ Example:
     "desired_input_height": 768
 }
 ```
+
+## Thermal and fused images on the frame bus
+
+With `framebus.enabled` the module publishes two shared-memory rings on its own channel sockets, next to (not instead of) the v4l2loopback output:
+
+| channel | socket | content |
+|---------|--------|---------|
+| `thermal` | `<socket_dir>/thermal.sock` | the upright colour-mapped thermal image (averaged when the temporal filter is on), sensor resolution scaled up by `thermal_scale` |
+| `fused` | `<socket_dir>/fused.sock` | the same image the v4l2loopback device gets: the thermal/RGB combine after the active display mode |
+
+Both rings carry I420 frames under the standard `de_framebus` protocol (`de_common/de_framebus/PROTOCOL.md` group B), so any existing frame-bus consumer reads them unchanged: point `de_camera`, `de_tracker` or `de_perceive` at the socket path (for de_camera `frame_bus_socket: "/tmp/de_ir_camera/fused.sock"`), or test with `droneengage_capture/tools/de_consume`. No v4l2loopback device is needed for this path. The sockets are served by de_ir_camera itself — the rings are derived images, not camera captures, so they are not registered with the de_capture manager.
+
+The rings start when the first thermal frame fixes the image geometry, and they survive the thermal reconnect supervision: after a sensor loss the frames simply resume in the same rings. The v4l2loopback output behind `output_video_device_name` / `output_video_device` keeps working unchanged, with or without the frame bus.
 
 `frame_bus_channel: "stream"` resolves to `/tmp/de_capture/stream.sock` with the default directory. A full `frame_bus_socket` path can replace the channel and directory pair. When `de_capture` stops, the module retries the channel and connects again when `de_capture` returns. Omit `source` and the frame-bus keys to keep the legacy `cv::VideoCapture` device path.
 
