@@ -40,7 +40,10 @@ bool CIRCamera::init(const std::string& thermal_port,
                       bool dual_camera_enabled,
                       int display_mode,
                       bool display_enabled,
-                      bool de_camera_draw) {
+                      bool de_camera_draw,
+                      bool rgb_source_is_frame_bus,
+                      int rgb_desired_width,
+                      int rgb_desired_height) {
     
     // Load configuration for temporal averaging
     de::CConfigFile& config = de::CConfigFile::getInstance();
@@ -112,6 +115,9 @@ bool CIRCamera::init(const std::string& thermal_port,
     m_display_mode = display_mode;
     m_display_enabled = display_enabled;
     m_de_camera_draw = de_camera_draw;
+    m_rgb_source_is_frame_bus = rgb_source_is_frame_bus;
+    m_rgb_desired_width = rgb_desired_width;
+    m_rgb_desired_height = rgb_desired_height;
     m_source_video_device = source_video_device;
 
     // Initialize thermal camera
@@ -127,8 +133,23 @@ bool CIRCamera::init(const std::string& thermal_port,
                       << _NORMAL_CONSOLE_TEXT_ << std::endl;
             m_dual_camera_enabled = false;
         } else {
-            // Get RGB camera dimensions for V4L2 output
-            if (m_rgb_capture.isOpened()) {
+            // Get RGB frame dimensions for V4L2 output. A frame-bus
+            // source may not be connected yet; the configured profile is
+            // the best size contract then, with 640x480 as the last default.
+            if (m_rgb_source_is_frame_bus) {
+                if (m_framebus_capture.isOpen()
+                    && m_framebus_capture.servedWidth() > 0
+                    && m_framebus_capture.servedHeight() > 0) {
+                    m_rgb_width = static_cast<int>(m_framebus_capture.servedWidth());
+                    m_rgb_height = static_cast<int>(m_framebus_capture.servedHeight());
+                } else {
+                    m_rgb_width = m_rgb_desired_width > 0 ? m_rgb_desired_width : 640;
+                    m_rgb_height = m_rgb_desired_height > 0 ? m_rgb_desired_height : 480;
+                }
+                std::cout << _LOG_CONSOLE_BOLD_TEXT << "RGB frame bus resolution: "
+                          << _INFO_CONSOLE_BOLD_TEXT << m_rgb_width << "x" << m_rgb_height
+                          << _NORMAL_CONSOLE_TEXT_ << std::endl;
+            } else if (m_rgb_capture.isOpened()) {
                 m_rgb_width = static_cast<int>(m_rgb_capture.get(cv::CAP_PROP_FRAME_WIDTH));
                 m_rgb_height = static_cast<int>(m_rgb_capture.get(cv::CAP_PROP_FRAME_HEIGHT));
                 std::cout << _LOG_CONSOLE_BOLD_TEXT << "RGB camera resolution: "
@@ -268,8 +289,9 @@ bool CIRCamera::initTargetVirtualVideoDevice(const std::string& output_video_dev
 
     // Determine output dimensions based on mode
     int output_width, output_height;
-    if (m_dual_camera_enabled && m_rgb_capture.isOpened()) {
-        // Use RGB camera dimensions for dual camera mode
+    if (m_dual_camera_enabled
+        && (m_rgb_source_is_frame_bus || m_rgb_capture.isOpened())) {
+        // Use RGB frame dimensions for dual camera mode
         output_width = m_rgb_width;
         output_height = m_rgb_height;
     } else {
@@ -333,8 +355,12 @@ bool CIRCamera::uninit() {
         m_thermal_source.reset();
     }
     
-    // Release RGB camera if opened
-    if (m_rgb_capture.isOpened()) {
+    // Release the RGB source if opened
+    if (m_rgb_source_is_frame_bus) {
+        m_framebus_capture.close();
+        std::cout << _LOG_CONSOLE_BOLD_TEXT << "RGB frame bus released"
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    } else if (m_rgb_capture.isOpened()) {
         m_rgb_capture.release();
         std::cout << _LOG_CONSOLE_BOLD_TEXT << "RGB camera released"
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -557,8 +583,24 @@ void CIRCamera::processIRFrames() {
         float max_temp = 0.0f, min_temp = 0.0f;
 
         // Capture RGB frame if dual camera enabled
-        if (m_dual_camera_enabled && m_rgb_capture.isOpened()) {
-            m_rgb_capture >> rgb_frame;
+        if (m_dual_camera_enabled) {
+            if (m_rgb_source_is_frame_bus) {
+                if (!m_framebus_capture.read(rgb_frame)) {
+                    rgb_frame.release();
+                }
+            } else if (m_rgb_capture.isOpened()) {
+                m_rgb_capture >> rgb_frame;
+            }
+        }
+
+        // The frame-bus ring can fall back to the native profile when the
+        // requested profile is absent. Keep the fusion geometry fixed to
+        // the size the output device was opened with.
+        if (m_rgb_source_is_frame_bus && !rgb_frame.empty()
+            && m_rgb_width > 0 && m_rgb_height > 0
+            && (rgb_frame.cols != m_rgb_width || rgb_frame.rows != m_rgb_height)) {
+            cv::resize(rgb_frame, rgb_frame, cv::Size(m_rgb_width, m_rgb_height),
+                       0, 0, cv::INTER_LINEAR);
         }
 
         // Get thermal frame
@@ -868,6 +910,26 @@ cv::Point2f CIRCamera::mapThermalToOutputPoint(const cv::Point2f& point, const b
 
 // Dual camera helper methods implementation
 bool CIRCamera::initRGBCamera(const std::string& source_video_device) {
+    if (m_rgb_source_is_frame_bus) {
+        m_framebus_capture.setExpectedSize(m_rgb_desired_width, m_rgb_desired_height);
+        const bool connected = m_framebus_capture.open(
+            source_video_device, m_rgb_desired_width, m_rgb_desired_height);
+        if (!connected) {
+            std::cout << _LOG_CONSOLE_BOLD_TEXT
+                      << "RGB frame bus not reachable yet - capture loop will retry: "
+                      << _INFO_CONSOLE_BOLD_TEXT << source_video_device
+                      << _NORMAL_CONSOLE_TEXT_ << std::endl;
+            return true;
+        }
+
+        std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_
+                  << "RGB frame bus opened: " << _LOG_CONSOLE_BOLD_TEXT << source_video_device
+                  << _INFO_CONSOLE_TEXT << " "
+                  << m_framebus_capture.servedWidth() << "x" << m_framebus_capture.servedHeight()
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        return true;
+    }
+
     m_rgb_capture.open(source_video_device);
     if (!m_rgb_capture.isOpened()) {
         std::cout << _ERROR_CONSOLE_BOLD_TEXT_

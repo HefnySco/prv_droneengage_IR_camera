@@ -128,6 +128,9 @@ namespace ir_camera
             
             std::string m_source_ir_port_device;
             std::string m_source_video_device;
+            bool m_source_is_frame_bus = false;
+            int m_desired_input_width = 0;
+            int m_desired_input_height = 0;
             std::string m_output_video_device;
             std::string m_overlay_target;
             

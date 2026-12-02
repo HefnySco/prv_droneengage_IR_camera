@@ -71,7 +71,10 @@ bool CIRCameraMain::init() {
       m_dual_camera_enabled,
       m_display_mode,
       m_display_enabled,
-      m_de_camera_draw);
+      m_de_camera_draw,
+      m_source_is_frame_bus,
+      m_desired_input_width,
+      m_desired_input_height);
   if (ok == false) {
     std::cout << _ERROR_CONSOLE_BOLD_TEXT_
               << "FATAL ERROR:" << _INFO_CONSOLE_TEXT
@@ -192,6 +195,9 @@ bool CIRCameraMain::readConfigParameters() {
 
   m_source_ir_port_device = "";
   m_source_video_device = "";
+  m_source_is_frame_bus = false;
+  m_desired_input_width = 0;
+  m_desired_input_height = 0;
   m_output_video_device = "";
   m_overlay_target = "";
 
@@ -214,8 +220,76 @@ bool CIRCameraMain::readConfigParameters() {
       return false;
     }
 
+    if (camera.contains("desired_input_width") && camera["desired_input_width"].is_number()) {
+      m_desired_input_width = camera["desired_input_width"].get<int>();
+    }
+    if (camera.contains("desired_input_height") && camera["desired_input_height"].is_number()) {
+      m_desired_input_height = camera["desired_input_height"].get<int>();
+    }
+
+    // camera.source picks the RGB input transport. The default is the
+    // legacy V4L2 cv::VideoCapture path; "framebus" reads a de_capture
+    // channel socket instead and never opens the camera device itself.
+    std::string video_source = "v4l2";
+    if (camera.contains("source") && camera["source"].is_string()) {
+      video_source = camera["source"].get<std::string>();
+      std::transform(video_source.begin(), video_source.end(),
+                     video_source.begin(),
+                     [](unsigned char c){ return std::tolower(c); });
+    }
+
+    if (video_source == "framebus") {
+      m_source_is_frame_bus = true;
+
+      if (camera.contains("frame_bus_socket")
+          && camera["frame_bus_socket"].is_string()
+          && !camera["frame_bus_socket"].get<std::string>().empty()) {
+        m_source_video_device = camera["frame_bus_socket"].get<std::string>();
+      } else {
+        std::string frame_bus_channel;
+        if (camera.contains("frame_bus_channel") && camera["frame_bus_channel"].is_string()) {
+          frame_bus_channel = camera["frame_bus_channel"].get<std::string>();
+          std::transform(frame_bus_channel.begin(), frame_bus_channel.end(),
+                         frame_bus_channel.begin(),
+                         [](unsigned char c){ return std::tolower(c); });
+        }
+        if (frame_bus_channel.empty()) {
+          std::cout << _ERROR_CONSOLE_BOLD_TEXT_
+                    << "FATAL ERROR: " << _INFO_CONSOLE_TEXT
+                    << CConfigFile::getInstance().getFileName()
+                    << " does not have field " << _ERROR_CONSOLE_TEXT_
+                    << "[camera.frame_bus_channel]" << _NORMAL_CONSOLE_TEXT_
+                    << std::endl;
+          return false;
+        }
+
+        std::string frame_bus_socket_dir = "/tmp/de_capture";
+        if (camera.contains("frame_bus_socket_dir")
+            && camera["frame_bus_socket_dir"].is_string()
+            && !camera["frame_bus_socket_dir"].get<std::string>().empty()) {
+          frame_bus_socket_dir = camera["frame_bus_socket_dir"].get<std::string>();
+        }
+        if (!frame_bus_socket_dir.empty() && frame_bus_socket_dir.back() == '/') {
+          frame_bus_socket_dir.pop_back();
+        }
+        m_source_video_device = frame_bus_socket_dir + "/" + frame_bus_channel + ".sock";
+      }
+
+      std::cout << _LOG_CONSOLE_BOLD_TEXT << "Using camera.source framebus:"
+                << _INFO_CONSOLE_BOLD_TEXT << m_source_video_device
+                << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    } else if (video_source != "v4l2") {
+      std::cout << _ERROR_CONSOLE_BOLD_TEXT_
+                << "FATAL ERROR: " << _INFO_CONSOLE_TEXT
+                << "invalid camera.source " << _ERROR_CONSOLE_TEXT_
+                << video_source << _INFO_CONSOLE_TEXT
+                << " - expected v4l2 or framebus" << _NORMAL_CONSOLE_TEXT_
+                << std::endl;
+      return false;
+    }
+
     // Read RGB camera device (for dual camera mode)
-    if (camera.contains("source_video_device_name")) {
+    if (!m_source_is_frame_bus && camera.contains("source_video_device_name")) {
       const int video_index = CVideo::findVideoDeviceIndex(
           camera["source_video_device_name"].get<std::string>());
       if (video_index != -1) {
@@ -226,7 +300,7 @@ bool CIRCameraMain::readConfigParameters() {
       }
     }
     
-    if (m_source_video_device.empty() && camera.contains("source_video_device")) {
+    if (!m_source_is_frame_bus && m_source_video_device.empty() && camera.contains("source_video_device")) {
       m_source_video_device = camera["source_video_device"].get<std::string>();
       std::cout << _LOG_CONSOLE_BOLD_TEXT << "Using source_video_device:"
                 << _INFO_CONSOLE_BOLD_TEXT << m_source_video_device

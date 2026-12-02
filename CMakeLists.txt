@@ -136,22 +136,24 @@ option(DDEBUG "Detailed Debug" OFF) # Default is OFF
 # Find mi48 library
 find_package(mi48 REQUIRED PATHS $ENV{HOME}/.local/lib/cmake/mi48)
 
-# The installed mi48 static lib may list opencv_* modules (e.g. opencv_barcode)
-# that the selected OpenCV does not provide, which breaks the link with
-# "-lopencv_barcode not found". Drop only those missing opencv_* entries.
+# The installed mi48 static lib may list opencv_* modules that the selected
+# OpenCV does not provide (for example opencv_barcode). Drop only those
+# missing entries; available entries stay after the static lib on the link line.
 if(TARGET mi48::mi48_static)
     get_target_property(_mi48_libs mi48::mi48_static INTERFACE_LINK_LIBRARIES)
     set(_mi48_kept "")
-    foreach(_l IN LISTS _mi48_libs)
-        if(_l MATCHES "^opencv_" AND NOT TARGET ${_l})
-            unset(_mi48_found CACHE)
-            find_library(_mi48_found NAMES ${_l} HINTS ${OpenCV_INSTALL_PATH}/lib ${OpenCV_LIB_PATH} NO_CMAKE_FIND_ROOT_PATH)
-            if(NOT _mi48_found)
-                message(STATUS "mi48: dropping unavailable ${_l} from link line")
+    foreach(_mi48_lib IN LISTS _mi48_libs)
+        if(_mi48_lib MATCHES "^opencv_" AND NOT TARGET ${_mi48_lib})
+            unset(_mi48_opencv_found CACHE)
+            find_library(_mi48_opencv_found NAMES ${_mi48_lib}
+                HINTS ${OpenCV_INSTALL_PATH}/lib ${OpenCV_LIB_PATH}
+                NO_CMAKE_FIND_ROOT_PATH)
+            if(NOT _mi48_opencv_found)
+                message(STATUS "mi48: dropping unavailable ${_mi48_lib} from link line")
                 continue()
             endif()
         endif()
-        list(APPEND _mi48_kept ${_l})
+        list(APPEND _mi48_kept ${_mi48_lib})
     endforeach()
     set_target_properties(mi48::mi48_static PROPERTIES INTERFACE_LINK_LIBRARIES "${_mi48_kept}")
 endif()

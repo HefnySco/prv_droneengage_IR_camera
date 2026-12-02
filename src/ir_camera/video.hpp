@@ -7,6 +7,12 @@
 #include <sys/ioctl.h>
 #include <linux/videodev2.h>
 
+#include <string>
+
+#include <opencv2/core.hpp>
+
+#include "framebus_channel.hpp"
+
 namespace de
 {
 namespace ir_camera
@@ -45,6 +51,68 @@ class CVideo
     private:
 
         static std::string trim(const std::string& str);
+};
+
+/**
+ * @brief de_capture channel-socket RGB source. camera.source=framebus
+ *        names a de_capture channel; the manager routes that channel to
+ *        a camera and may close the socket when the route or worker is
+ *        replaced. read() reconnects and returns the newest frame as
+ *        BGR, so the fusion pipeline sees the same cv::Mat shape as the
+ *        cv::VideoCapture path.
+ */
+class CFrameBusChannelCapture
+{
+    public:
+
+        /**
+         * @brief Remember the channel socket and request profile, then
+         *        try the first connect. A failed connect is not fatal -
+         *        de_capture and its routes come up in any order, so
+         *        read() keeps retrying.
+         */
+        bool open (const std::string& socket_path,
+                   int desired_width, int desired_height);
+
+        void close ();
+
+        /** @brief true while the channel socket is connected and the
+         *         ring is mapped. */
+        bool isOpen () const;
+
+        inline void setExpectedSize (const int width, const int height)
+        {
+            m_expected_width = width;
+            m_expected_height = height;
+        }
+
+        /**
+         * @brief Copy the newest ring slot into frame as BGR, waiting up
+         *        to the internal timeout for a fresh sequence. Reconnects
+         *        when the manager closed the socket.
+         * @return false on timeout - the caller treats it like an empty
+         *         V4L2 read.
+         */
+        bool read (cv::Mat& frame);
+
+        uint32_t servedWidth () const { return m_channel_client.servedWidth(); }
+        uint32_t servedHeight () const { return m_channel_client.servedHeight(); }
+
+    private:
+
+        bool tryConnect ();
+        static cv::Mat channelViewToBgr (const FrameBusChannelView& view);
+
+        CFrameBusChannelClient m_channel_client;
+        std::string m_socket_path;
+        int m_desired_width = 0;
+        int m_desired_height = 0;
+        bool m_native_request = false;
+        uint64_t m_last_seq = 0;
+        uint64_t m_frames_received = 0;
+        int m_expected_width = 0;
+        int m_expected_height = 0;
+        bool m_size_logged = false;
 };
 
 }
