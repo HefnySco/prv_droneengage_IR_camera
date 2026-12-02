@@ -34,7 +34,7 @@ set(VERSION_FILE "${CMAKE_SOURCE_DIR}/.version")
 # Manually set major, minor, and bugfix versions (you can change these)
 set(MAJOR_VERSION 0)
 set(MINOR_VERSION 11)
-set(BUGFIX_VERSION 8)
+set(BUGFIX_VERSION 9)
 
 
 # de_common sync check: the vendored submodule must contain the commit
@@ -135,6 +135,28 @@ option(DDEBUG "Detailed Debug" OFF) # Default is OFF
 
 # Find mi48 library
 find_package(mi48 REQUIRED PATHS $ENV{HOME}/.local/lib/cmake/mi48)
+
+# The installed mi48 static lib may list opencv_* modules that the selected
+# OpenCV does not provide (for example opencv_barcode). Drop only those
+# missing entries; available entries stay after the static lib on the link line.
+if(TARGET mi48::mi48_static)
+    get_target_property(_mi48_libs mi48::mi48_static INTERFACE_LINK_LIBRARIES)
+    set(_mi48_kept "")
+    foreach(_mi48_lib IN LISTS _mi48_libs)
+        if(_mi48_lib MATCHES "^opencv_" AND NOT TARGET ${_mi48_lib})
+            unset(_mi48_opencv_found CACHE)
+            find_library(_mi48_opencv_found NAMES ${_mi48_lib}
+                HINTS ${OpenCV_INSTALL_PATH}/lib ${OpenCV_LIB_PATH}
+                NO_CMAKE_FIND_ROOT_PATH)
+            if(NOT _mi48_opencv_found)
+                message(STATUS "mi48: dropping unavailable ${_mi48_lib} from link line")
+                continue()
+            endif()
+        endif()
+        list(APPEND _mi48_kept ${_mi48_lib})
+    endforeach()
+    set_target_properties(mi48::mi48_static PROPERTIES INTERFACE_LINK_LIBRARIES "${_mi48_kept}")
+endif()
 
 include_directories( ${OpenCV_INCLUDE_DIRS} ${MI48_INCLUDE_DIRS} )
 

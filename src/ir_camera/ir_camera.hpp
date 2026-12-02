@@ -11,6 +11,7 @@
 
 #include "thermal_source.hpp"
 #include "hotspot_detector.hpp"
+#include "video.hpp"
 
 #define DEF_CAMERA_ORIENTATION_DEG_0 0
 #define DEF_CAMERA_ORIENTATION_DEG_90 1
@@ -53,7 +54,10 @@ public:
               bool dual_camera_enabled = false,
               int display_mode = 3,
               bool display_enabled = false,
-              bool de_camera_draw = false);
+              bool de_camera_draw = false,
+              bool rgb_source_is_frame_bus = false,
+              int rgb_desired_width = 0,
+              int rgb_desired_height = 0);
     
     bool uninit();
     
@@ -206,6 +210,10 @@ private:
     bool m_de_camera_draw = false;
     bool m_overlay_shapes_drawn = false;
     cv::VideoCapture m_rgb_capture;
+    CFrameBusChannelCapture m_framebus_capture;
+    bool m_rgb_source_is_frame_bus = false;
+    int m_rgb_desired_width = 0;
+    int m_rgb_desired_height = 0;
     std::string m_source_video_device;
     int m_rgb_width = 0;
     int m_rgb_height = 0;

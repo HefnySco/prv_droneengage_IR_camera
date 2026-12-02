@@ -109,8 +109,8 @@ This creates 5 virtual devices with named labels. Modules reference these labels
 ```
 MI48 Thermal Sensor (serial) ─┐
                                ├─ de_ir_camera ──→ hotspot observations (obs 6546, UDP)
-RGB Camera (V4L2) ────────────┘        │
-                                        └──→ Fused Video (V4L2 virtual device)
+RGB Camera (V4L2/de_capture) ────────────┘        │
+                                         └──→ Fused Video (V4L2 virtual device)
 ```
 
 ### Module Structure
@@ -200,6 +200,10 @@ Configuration is in `de_ir_camera.config.module.json`. Key sections:
 |---------|-------|-------------|
 | `camera` | `source_ir_port` | Serial port for MI48 thermal sensor (e.g. `/dev/ttyACM0`) |
 | `camera` | `source_video_device` | RGB camera V4L2 device (e.g. `/dev/video0`) |
+| `camera` | `source` | RGB input transport: omit or use `v4l2` for the device path, or use `framebus` for a de_capture channel |
+| `camera` | `frame_bus_channel` | de_capture channel name for `source: "framebus"` (for example `stream`) |
+| `camera` | `frame_bus_socket_dir` | Directory that holds de_capture channel sockets; default `/tmp/de_capture` |
+| `camera` | `frame_bus_socket` | Optional full channel socket path; wins over `frame_bus_channel` |
 | `camera` | `output_video_device_name` | Virtual video device name for fused output (e.g. `DE-TRK`) |
 | `camera` | `no_display` | Disable live display window |
 | `dual_camera` | `enabled` | Enable RGB+IR fusion mode |
@@ -213,6 +217,26 @@ Configuration is in `de_ir_camera.config.module.json`. Key sections:
 | `advanced_tracking` | `frames_to_skip_between_messages` | Throttle for the de_camera hot/cold marker overlay |
 | `advanced_tracking` | `ema_alpha_base` | EMA smoothing factor for point locations |
 | `advanced_tracking` | `temporal_averaging_enabled` | Enable rolling-average thermal frame filter |
+
+## RGB input from the de_capture frame bus
+
+Set `camera.source` to `framebus` when `de_capture` owns the RGB camera. The module then connects to a channel socket and does not open the camera device itself. `de_camera`, `de_perceive`, or `de_tracker` can read the same camera through their own channels at the same time.
+
+Example:
+
+```json
+"camera": {
+    "source": "framebus",
+    "frame_bus_channel": "stream",
+    "frame_bus_socket_dir": "/tmp/de_capture",
+    "source_ir_port": "/dev/ttyACM0",
+    "output_video_device_name": "DE-TRK",
+    "desired_input_width": 1024,
+    "desired_input_height": 768
+}
+```
+
+`frame_bus_channel: "stream"` resolves to `/tmp/de_capture/stream.sock` with the default directory. A full `frame_bus_socket` path can replace the channel and directory pair. When `de_capture` stops, the module retries the channel and connects again when `de_capture` returns. Omit `source` and the frame-bus keys to keep the legacy `cv::VideoCapture` device path.
 
 ## Runtime Keyboard Controls (Display Window)
 
