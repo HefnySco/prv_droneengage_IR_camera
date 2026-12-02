@@ -142,6 +142,14 @@ public:
 
         if (m_accept_thread.joinable()) m_accept_thread.join();
 
+        // a session thread blocks in recv() until its consumer closes;
+        // shut the sockets down so the joins below cannot hang while a
+        // consumer stays connected. The consumer sees EOF = ring gone.
+        {
+            std::lock_guard<std::mutex> lock(m_sessions_mutex);
+            for (int fd : m_session_fds) ::shutdown(fd, SHUT_RDWR);
+        }
+
         for (std::thread& session : m_session_threads)
         {
             if (session.joinable()) session.join();
@@ -260,6 +268,10 @@ private:
                 if (!(pollfds[i].revents & POLLIN)) continue;
                 int client = ::accept(listeners[i].first, nullptr, nullptr);
                 if (client < 0) continue;
+                {
+                    std::lock_guard<std::mutex> lock(m_sessions_mutex);
+                    m_session_fds.push_back(client);
+                }
 
                 Channel channel_copy = *listeners[i].second;
                 m_session_threads.emplace_back(
@@ -284,7 +296,7 @@ private:
         {
             // a liveness probe (socketIsServed) from another instance -
             // not an error, no log line
-            ::close(client_fd);
+            closeSession(client_fd);
             return;
         }
         if (!readFull(client_fd, &request, sizeof(request), 5000)
@@ -292,7 +304,7 @@ private:
         {
             std::cerr << "framebus server: bad channel request on "
                       << channel_name << std::endl;
-            ::close(client_fd);
+            closeSession(client_fd);
             return;
         }
 
@@ -308,7 +320,7 @@ private:
 
         if (!writeFull(client_fd, &reply, sizeof(reply)))
         {
-            ::close(client_fd);
+            closeSession(client_fd);
             return;
         }
 
@@ -316,7 +328,7 @@ private:
         {
             std::cerr << "framebus server: fd passing failed on "
                       << channel_name << ": " << strerror(errno) << std::endl;
-            ::close(client_fd);
+            closeSession(client_fd);
             return;
         }
 
@@ -336,6 +348,22 @@ private:
             if (n < 0)
             {
                 if (errno == EINTR) continue;
+                break;
+            }
+        }
+        closeSession(client_fd);
+    }
+
+    /** Forget and close one session socket (under the lock, so stop()
+     *  never shuts down an fd number the kernel already reused). */
+    void closeSession(int client_fd)
+    {
+        std::lock_guard<std::mutex> lock(m_sessions_mutex);
+        for (auto it = m_session_fds.begin(); it != m_session_fds.end(); ++it)
+        {
+            if (*it == client_fd)
+            {
+                m_session_fds.erase(it);
                 break;
             }
         }
@@ -421,6 +449,8 @@ private:
     std::atomic<bool> m_running{false};
     std::thread m_accept_thread;
     std::vector<std::thread> m_session_threads;
+    std::mutex m_sessions_mutex;
+    std::vector<int> m_session_fds;
     std::mutex m_channels_mutex;
     std::deque<Channel> m_channels;
 };
