@@ -61,6 +61,8 @@ namespace ir_camera
             void enableDetection();
             void stopDetection();
             void pauseDetection();
+            void publishFusionState();
+            CIRCamera* getCamera() const { return m_camera.get(); }
 
         public:
             inline bool getCameraFlipped() const
@@ -146,6 +148,7 @@ namespace ir_camera
             int m_calib_offset_y = 0;
             double m_calib_rotation = 0.0;
             double m_calib_alpha = 0.5;
+            std::string m_calibration_file = "ir_fusion_calibration.json";
     };
 }
 }

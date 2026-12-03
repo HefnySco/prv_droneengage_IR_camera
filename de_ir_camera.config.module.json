@@ -13,10 +13,10 @@
         "source_video_device": "/dev/video0",
         // RGB input source: omit "source" for the legacy V4L2 device above.
         // For a de_capture channel use:
-        //"source": "framebus",
-        //"frame_bus_channel": "stream",
-        //"frame_bus_socket_dir": "/tmp/de_capture",
-        //"frame_bus_socket": "/tmp/de_capture/stream.sock",  // optional full path; wins over frame_bus_channel
+        "source": "framebus",
+        "frame_bus_channel": "ir",
+        "frame_bus_socket_dir": "/tmp/de_capture",
+        //"frame_bus_socket": "/tmp/de_capture/ir.sock",  // optional full path; wins over frame_bus_channel
         //"output_video_device": "/dev/video5",
         //"source_video_device_name": "SIM-CAM1",
         "source_ir_port": "/dev/ttyACM0",

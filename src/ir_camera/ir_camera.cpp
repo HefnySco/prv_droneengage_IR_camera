@@ -854,6 +854,9 @@ void CIRCamera::processIRFrames() {
             output_frame = display_frame;
         }
 
+        // Fusion diagnostics belong to the final fused output in every display mode.
+        drawFusionOverlays(output_frame);
+
         // One observation frame per NEW thermal frame (hotspots/coldspots as obs, 6546)
         if (m_callback_camera) {
             cv::Mat temps;
@@ -902,6 +905,7 @@ void CIRCamera::processIRFrames() {
         if (m_display_enabled && !output_frame.empty()) {
             cv::imshow(window_name, output_frame);
             int key = cv::waitKey(1) & 0xFF;
+            std::lock_guard<std::mutex> calib_lock(m_calib_mutex);
             
             const double scale_step = 0.02;
             const int offset_step = 2;
@@ -1034,13 +1038,14 @@ cv::Point2f CIRCamera::mapThermalToOutputPoint(const cv::Point2f& point, const b
             const cv::Point2f rgb_point(point.x * m_rgb_width / m_thermal_width,
                                         point.y * m_rgb_height / m_thermal_height);
             const cv::Point2f center(m_rgb_width / 2.0f, m_rgb_height / 2.0f);
-            cv::Mat rot_matrix = cv::getRotationMatrix2D(center, m_calib_params.rotation, 1.0);
-            rot_matrix.at<double>(0, 0) *= m_calib_params.scale_x;
-            rot_matrix.at<double>(0, 1) *= m_calib_params.scale_x;
-            rot_matrix.at<double>(1, 0) *= m_calib_params.scale_y;
-            rot_matrix.at<double>(1, 1) *= m_calib_params.scale_y;
-            rot_matrix.at<double>(0, 2) += m_calib_params.offset_x;
-            rot_matrix.at<double>(1, 2) += m_calib_params.offset_y;
+            const CalibrationParams calibration = getCalibrationParams();
+            cv::Mat rot_matrix = cv::getRotationMatrix2D(center, calibration.rotation, 1.0);
+            rot_matrix.at<double>(0, 0) *= calibration.scale_x;
+            rot_matrix.at<double>(0, 1) *= calibration.scale_x;
+            rot_matrix.at<double>(1, 0) *= calibration.scale_y;
+            rot_matrix.at<double>(1, 1) *= calibration.scale_y;
+            rot_matrix.at<double>(0, 2) += calibration.offset_x;
+            rot_matrix.at<double>(1, 2) += calibration.offset_y;
             out.x = (rot_matrix.at<double>(0, 0) * rgb_point.x +
                      rot_matrix.at<double>(0, 1) * rgb_point.y +
                      rot_matrix.at<double>(0, 2)) / m_rgb_width;
@@ -1109,6 +1114,206 @@ bool CIRCamera::initRGBCamera(const std::string& source_video_device) {
     return true;
 }
 
+void CIRCamera::setCalibrationParams(const CalibrationParams& params) {
+    std::lock_guard<std::mutex> lock(m_calib_mutex);
+    auto clamp_params = [](CalibrationParams& value) {
+        value.scale_x = std::max(0.1, std::min(5.0, value.scale_x));
+        value.scale_y = std::max(0.1, std::min(5.0, value.scale_y));
+        value.rotation = std::max(-180.0, std::min(180.0, value.rotation));
+        value.alpha = std::max(0.0, std::min(1.0, value.alpha));
+    };
+    m_calib_params = params;
+    clamp_params(m_calib_params);
+    if (m_saved_calib_params.scale_x == 1.0 && m_saved_calib_params.scale_y == 1.0
+        && m_saved_calib_params.offset_x == 0 && m_saved_calib_params.offset_y == 0
+        && m_saved_calib_params.rotation == 0.0 && m_saved_calib_params.alpha == 0.5) {
+        m_saved_calib_params = m_calib_params;
+    }
+}
+
+CIRCamera::CalibrationParams CIRCamera::getCalibrationParams() const {
+    std::lock_guard<std::mutex> lock(m_calib_mutex);
+    return m_calib_params;
+}
+
+void CIRCamera::setFusionDisplayMode(int mode) {
+    if (mode < 2 || mode > 4) return;
+    std::lock_guard<std::mutex> lock(m_calib_mutex);
+    m_display_mode = mode;
+}
+
+void CIRCamera::setFusionOverlayOptions(bool grid, bool edge) {
+    std::lock_guard<std::mutex> lock(m_calib_mutex);
+    m_fusion_grid = grid;
+    m_fusion_edge = edge;
+}
+
+bool CIRCamera::applyFusionSet(const nlohmann::json& params, std::string& err) {
+    std::lock_guard<std::mutex> lock(m_calib_mutex);
+    const double frame_width = m_rgb_width > 0 ? m_rgb_width : (m_thermal_width > 0 ? m_thermal_width : 640);
+    const double frame_height = m_rgb_height > 0 ? m_rgb_height : (m_thermal_height > 0 ? m_thermal_height : 480);
+    auto number = [&params](const char* name, bool& present) -> double {
+        present = params.contains(name) && params[name].is_number();
+        return present ? params[name].get<double>() : 0.0;
+    };
+    bool present = false;
+    double value = number("sx", present);
+    if (present) m_calib_params.scale_x = std::max(0.1, std::min(5.0, value));
+    value = number("sy", present);
+    if (present) m_calib_params.scale_y = std::max(0.1, std::min(5.0, value));
+    value = number("ox", present);
+    if (present) m_calib_params.offset_x = static_cast<int>(std::lround(std::max(-1.0, std::min(1.0, value)) * frame_width));
+    value = number("oy", present);
+    if (present) m_calib_params.offset_y = static_cast<int>(std::lround(std::max(-1.0, std::min(1.0, value)) * frame_height));
+    value = number("rot", present);
+    if (present) m_calib_params.rotation = std::max(-180.0, std::min(180.0, value));
+    value = number("al", present);
+    if (present) m_calib_params.alpha = std::max(0.0, std::min(1.0, value));
+    value = number("mode", present);
+    if (present) {
+        const int mode = static_cast<int>(value);
+        if (mode < 2 || mode > 4) {
+            err = "mode must be 2, 3 or 4";
+            return false;
+        }
+        m_display_mode = mode;
+    }
+    if (params.contains("grid") && params["grid"].is_boolean()) m_fusion_grid = params["grid"].get<bool>();
+    if (params.contains("edge") && params["edge"].is_boolean()) m_fusion_edge = params["edge"].get<bool>();
+    return true;
+}
+
+nlohmann::json CIRCamera::fusionState() const {
+    std::lock_guard<std::mutex> lock(m_calib_mutex);
+    const double frame_width = m_rgb_width > 0 ? m_rgb_width : (m_thermal_width > 0 ? m_thermal_width : 640);
+    const double frame_height = m_rgb_height > 0 ? m_rgb_height : (m_thermal_height > 0 ? m_thermal_height : 480);
+    const bool dirty =
+        m_calib_params.scale_x != m_saved_calib_params.scale_x ||
+        m_calib_params.scale_y != m_saved_calib_params.scale_y ||
+        m_calib_params.offset_x != m_saved_calib_params.offset_x ||
+        m_calib_params.offset_y != m_saved_calib_params.offset_y ||
+        m_calib_params.rotation != m_saved_calib_params.rotation ||
+        m_calib_params.alpha != m_saved_calib_params.alpha;
+    return nlohmann::json{
+        {"sx", m_calib_params.scale_x},
+        {"sy", m_calib_params.scale_y},
+        {"ox", frame_width != 0 ? m_calib_params.offset_x / frame_width : 0.0},
+        {"oy", frame_height != 0 ? m_calib_params.offset_y / frame_height : 0.0},
+        {"rot", m_calib_params.rotation},
+        {"al", m_calib_params.alpha},
+        {"mode", m_display_mode.load()},
+        {"edge", m_fusion_edge},
+        {"grid", m_fusion_grid},
+        {"dirty", dirty}
+    };
+}
+
+bool CIRCamera::loadCalibrationFile() {
+    std::ifstream input(m_calibration_file);
+    if (!input.good()) return false;
+    nlohmann::json data;
+    try {
+        input >> data;
+    } catch (...) {
+        return false;
+    }
+    CalibrationParams params = getCalibrationParams();
+    if (data.contains("sx") && data["sx"].is_number()) params.scale_x = data["sx"].get<double>();
+    if (data.contains("sy") && data["sy"].is_number()) params.scale_y = data["sy"].get<double>();
+    if (data.contains("px") && data["px"].is_number()) params.offset_x = data["px"].get<int>();
+    else if (data.contains("ox") && data["ox"].is_number()) {
+        const double width = m_rgb_width > 0 ? m_rgb_width : 640;
+        params.offset_x = static_cast<int>(std::lround(data["ox"].get<double>() * width));
+    }
+    if (data.contains("py") && data["py"].is_number()) params.offset_y = data["py"].get<int>();
+    else if (data.contains("oy") && data["oy"].is_number()) {
+        const double height = m_rgb_height > 0 ? m_rgb_height : 480;
+        params.offset_y = static_cast<int>(std::lround(data["oy"].get<double>() * height));
+    }
+    if (data.contains("rot") && data["rot"].is_number()) params.rotation = data["rot"].get<double>();
+    if (data.contains("al") && data["al"].is_number()) params.alpha = data["al"].get<double>();
+    setCalibrationParams(params);
+    {
+        std::lock_guard<std::mutex> lock(m_calib_mutex);
+        m_saved_calib_params = m_calib_params;
+        if (data.contains("mode") && data["mode"].is_number_integer()) {
+            const int mode = data["mode"].get<int>();
+            if (mode >= 2 && mode <= 4) m_display_mode = mode;
+        }
+        if (data.contains("edge") && data["edge"].is_boolean()) m_fusion_edge = data["edge"].get<bool>();
+        if (data.contains("grid") && data["grid"].is_boolean()) m_fusion_grid = data["grid"].get<bool>();
+    }
+    return true;
+}
+
+void CIRCamera::saveCalibrationToConfig() {
+    // This function intentionally does not rewrite the module config. The
+    // calibration lives in its own JSON file so the commented config stays unchanged.
+    const double frame_width = m_rgb_width > 0 ? m_rgb_width : 640;
+    const double frame_height = m_rgb_height > 0 ? m_rgb_height : 480;
+    nlohmann::json data = {
+        {"sx", m_calib_params.scale_x},
+        {"sy", m_calib_params.scale_y},
+        {"ox", frame_width != 0 ? m_calib_params.offset_x / frame_width : 0.0},
+        {"oy", frame_height != 0 ? m_calib_params.offset_y / frame_height : 0.0},
+        {"px", m_calib_params.offset_x},
+        {"py", m_calib_params.offset_y},
+        {"rot", m_calib_params.rotation},
+        {"al", m_calib_params.alpha},
+        {"mode", m_display_mode.load()},
+        {"edge", m_fusion_edge},
+        {"grid", m_fusion_grid}
+    };
+    std::ofstream output(m_calibration_file);
+    output << data.dump(4) << std::endl;
+}
+
+bool CIRCamera::saveCalibration() {
+    std::lock_guard<std::mutex> lock(m_calib_mutex);
+    saveCalibrationToConfig();
+    m_saved_calib_params = m_calib_params;
+    return true;
+}
+
+bool CIRCamera::revertCalibration() {
+    std::lock_guard<std::mutex> lock(m_calib_mutex);
+    m_calib_params = m_saved_calib_params;
+    return true;
+}
+
+void CIRCamera::resetCalibration() {
+    std::lock_guard<std::mutex> lock(m_calib_mutex);
+    m_calib_params = CalibrationParams();
+}
+
+void CIRCamera::drawFusionOverlays(cv::Mat& frame) const {
+    bool grid = false;
+    bool edge = false;
+    {
+        std::lock_guard<std::mutex> lock(m_calib_mutex);
+        grid = m_fusion_grid;
+        edge = m_fusion_edge;
+    }
+    if (frame.empty()) return;
+    if (grid) {
+        for (int x = frame.cols / 4; x < frame.cols; x += frame.cols / 4) {
+            cv::line(frame, cv::Point(x, 0), cv::Point(x, frame.rows), cv::Scalar(80, 255, 80), 1);
+        }
+        for (int y = frame.rows / 4; y < frame.rows; y += frame.rows / 4) {
+            cv::line(frame, cv::Point(0, y), cv::Point(frame.cols, y), cv::Scalar(80, 255, 80), 1);
+        }
+    }
+    if (edge) {
+        cv::Mat gray;
+        cv::Mat edges;
+        cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
+        cv::Canny(gray, edges, 60, 140);
+        cv::Mat edge_bgr;
+        cv::cvtColor(edges, edge_bgr, cv::COLOR_GRAY2BGR);
+        cv::addWeighted(frame, 1.0, edge_bgr, 0.35, 0.0, frame);
+    }
+}
+
 cv::Mat CIRCamera::stretchImage(const cv::Mat& image, double scale_x, double scale_y, 
                                   int offset_x, int offset_y, double rotation) {
     int h = image.rows;
@@ -1130,17 +1335,18 @@ cv::Mat CIRCamera::stretchImage(const cv::Mat& image, double scale_x, double sca
 }
 
 cv::Mat CIRCamera::overlayThermalOnRGB(const cv::Mat& rgb_image, const cv::Mat& thermal_image) {
+    const CalibrationParams calibration = getCalibrationParams();
     cv::Mat thermal_resized;
     cv::resize(thermal_image, thermal_resized, rgb_image.size(), 0, 0, cv::INTER_LINEAR);
     
     cv::Mat thermal_stretched = stretchImage(thermal_resized, 
-        m_calib_params.scale_x, m_calib_params.scale_y,
-        m_calib_params.offset_x, m_calib_params.offset_y, 
-        m_calib_params.rotation);
+        calibration.scale_x, calibration.scale_y,
+        calibration.offset_x, calibration.offset_y, 
+        calibration.rotation);
     
     cv::Mat result;
-    cv::addWeighted(rgb_image, 1.0 - m_calib_params.alpha, 
-                    thermal_stretched, m_calib_params.alpha, 0, result);
+    cv::addWeighted(rgb_image, 1.0 - calibration.alpha, 
+                    thermal_stretched, calibration.alpha, 0, result);
     return result;
 }
 
@@ -1190,25 +1396,3 @@ cv::Mat CIRCamera::pictureInPicture(const cv::Mat& rgb_image, const cv::Mat& the
     return result;
 }
 
-void CIRCamera::saveCalibrationToConfig() {
-    de::CConfigFile& config = de::CConfigFile::getInstance();
-    Json_de jsonConfig = config.GetConfigJSON();
-    
-    if (!jsonConfig.contains("dual_camera")) {
-        jsonConfig["dual_camera"] = Json_de::object();
-    }
-    
-    if (!jsonConfig["dual_camera"].contains("calibration")) {
-        jsonConfig["dual_camera"]["calibration"] = Json_de::object();
-    }
-    
-    jsonConfig["dual_camera"]["calibration"]["scale_x"] = m_calib_params.scale_x;
-    jsonConfig["dual_camera"]["calibration"]["scale_y"] = m_calib_params.scale_y;
-    jsonConfig["dual_camera"]["calibration"]["offset_x"] = m_calib_params.offset_x;
-    jsonConfig["dual_camera"]["calibration"]["offset_y"] = m_calib_params.offset_y;
-    jsonConfig["dual_camera"]["calibration"]["rotation"] = m_calib_params.rotation;
-    jsonConfig["dual_camera"]["calibration"]["alpha"] = m_calib_params.alpha;
-    
-    config.updateJSON(jsonConfig.dump(4));
-    config.saveConfigFile();
-}

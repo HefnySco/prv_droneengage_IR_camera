@@ -1,6 +1,7 @@
 #include <iostream>
 #include "../de_common/de_databus/messages.hpp"
 #include "ir_camera_andruav_message_parser.hpp"
+#include "ir_camera_facade.hpp"
 
 using namespace de::ir_camera;
 
@@ -10,6 +11,10 @@ using namespace de::ir_camera;
 void CIRCameraAndruavMessageParser::parseCommand(Json_de &andruav_message, const char *full_message, const int &full_message_length, int messageType, uint32_t permission)
 {
     const Json_de cmd = andruav_message[ANDRUAV_PROTOCOL_MESSAGE_CMD];
+    const std::string sender =
+        andruav_message.contains(ANDRUAV_PROTOCOL_SENDER)
+        && andruav_message[ANDRUAV_PROTOCOL_SENDER].is_string()
+            ? andruav_message[ANDRUAV_PROTOCOL_SENDER].get<std::string>() : "";
 
     switch (messageType)
     {
@@ -20,20 +25,67 @@ void CIRCameraAndruavMessageParser::parseCommand(Json_de &andruav_message, const
         if (!cmd.contains("a") || !cmd["a"].is_number_integer())
             return;
 
-        switch (cmd["a"].get<int>())
+        const int action = cmd["a"].get<int>();
+        const int request_id = cmd.contains("id") && cmd["id"].is_number()
+            ? cmd["id"].get<int>() : -1;
+        CIRCameraMain& camera_main = CIRCameraMain::getInstance();
+        CIRCamera_Facade& facade = CIRCamera_Facade::getInstance();
+
+        switch (action)
         {
 
         case TrackingTarget_ACTION_TRACKING_ENABLE:
-            CIRCameraMain::getInstance().enableDetection();
+            camera_main.enableDetection();
             break;
 
         case TrackingTarget_ACTION_TRACKING_STOP:
-            CIRCameraMain::getInstance().stopDetection();
+            camera_main.stopDetection();
             break;
 
         case TrackingTarget_ACTION_TRACKING_PAUSE:
-            CIRCameraMain::getInstance().pauseDetection();
+            camera_main.pauseDetection();
             break;
+
+        case IR_ACTION_FUSION_SET:
+        case IR_ACTION_FUSION_SAVE:
+        case IR_ACTION_FUSION_REVERT:
+        case IR_ACTION_FUSION_RESET:
+        case IR_ACTION_FUSION_QUERY:
+        {
+            bool ok = true;
+            std::string err;
+            CIRCamera* camera = camera_main.getCamera();
+            if (camera == nullptr)
+            {
+                ok = false;
+                err = "IR camera is not initialized";
+            }
+            else if (action == IR_ACTION_FUSION_SET)
+            {
+                ok = camera->applyFusionSet(cmd, err);
+            }
+            else if (action == IR_ACTION_FUSION_SAVE)
+            {
+                ok = camera->saveCalibration();
+                if (!ok) err = "calibration save failed";
+            }
+            else if (action == IR_ACTION_FUSION_REVERT)
+            {
+                ok = camera->revertCalibration();
+            }
+            else if (action == IR_ACTION_FUSION_RESET)
+            {
+                camera->resetCalibration();
+            }
+
+            facade.sendFusionResult(sender, request_id, ok, err);
+            if (camera != nullptr)
+            {
+                facade.sendFusionStatus(sender, camera->fusionState(), request_id);
+                camera_main.publishFusionState();
+            }
+            break;
+        }
 
         default:
             break;

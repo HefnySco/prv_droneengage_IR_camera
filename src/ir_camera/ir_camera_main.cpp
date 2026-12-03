@@ -93,6 +93,12 @@ bool CIRCameraMain::init() {
     calib.rotation = m_calib_rotation;
     calib.alpha = m_calib_alpha;
     m_camera.get()->setCalibrationParams(calib);
+    m_camera.get()->setCalibrationFile(m_calibration_file);
+    if (m_camera.get()->loadCalibrationFile()) {
+      std::cout << _INFO_CONSOLE_TEXT
+                << "IR fusion calibration loaded from " << m_calibration_file
+                << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    }
   }
 
   m_camera.get()->start();
@@ -402,6 +408,7 @@ bool CIRCameraMain::readConfigParameters() {
     m_dual_camera_enabled = dual_camera.value("enabled", false);
     m_display_enabled = dual_camera.value("display", false);
     m_display_mode = dual_camera.value("display_mode", 3);
+    m_calibration_file = dual_camera.value("calibration_file", m_calibration_file);
     
     // If no video source device is available, force IR-only mode but keep display for IR
     if (m_source_video_device.empty()) {
@@ -609,6 +616,15 @@ void CIRCameraMain::onCameraOverlayRemove()
  * and publishes the same record as live state. Called from initDEModule
  * after defineModule, before registration, so the advert hash rides the ID.
  */
+void CIRCameraMain::publishFusionState()
+{
+  if (!m_camera) return;
+  m_ir_camera_facade.publishState(
+      de::ir_camera::perceiveNamespace(m_camera.get()->getCamId()),
+      Json_de{{"fusion", m_camera.get()->fusionState()}},
+      true);
+}
+
 void CIRCameraMain::setupCapabilities()
 {
   if (!m_camera) return;
@@ -619,7 +635,7 @@ void CIRCameraMain::setupCapabilities()
     classes.push_back("coldspot");
   }
 
-  const Json_de advert = de::ir_camera::buildPerceiveAdvert(
+  Json_de advert = de::ir_camera::buildPerceiveAdvert(
       "de_ir_camera",
       version_string,
       "thermal",
@@ -627,6 +643,10 @@ void CIRCameraMain::setupCapabilities()
       classes,
       static_cast<double>(m_camera.get()->getTargetFps()),
       m_camera.get()->getHfov());
+  advert["state"]["fusion"] = Json_de::object({
+      {"type", "object"},
+      {"default", m_camera.get()->fusionState()},
+      {"desc", "RGB/IR fusion calibration and overlay state"}});
 
   if (!m_ir_camera_facade.setCapabilities({advert.dump()}))
   {
@@ -637,13 +657,15 @@ void CIRCameraMain::setupCapabilities()
     return;
   }
 
+  Json_de state = de::ir_camera::perceiveStatePayload(
+      m_camera.get()->getCamId(),
+      "thermal",
+      classes,
+      static_cast<double>(m_camera.get()->getTargetFps()),
+      m_camera.get()->getHfov());
+  state["fusion"] = m_camera.get()->fusionState();
   m_ir_camera_facade.publishState(
       de::ir_camera::perceiveNamespace(m_camera.get()->getCamId()),
-      de::ir_camera::perceiveStatePayload(
-          m_camera.get()->getCamId(),
-          "thermal",
-          classes,
-          static_cast<double>(m_camera.get()->getTargetFps()),
-          m_camera.get()->getHfov()),
+      state,
       true);
 }

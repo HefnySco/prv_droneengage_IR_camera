@@ -8,6 +8,10 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <mutex>
+#include <fstream>
+
+#include "../de_common/helpers/json_nlohmann.hpp"
 
 #include "thermal_source.hpp"
 #include "hotspot_detector.hpp"
@@ -82,9 +86,17 @@ public:
         double alpha = 0.5;
     };
 
-    void setCalibrationParams(const CalibrationParams& params) {
-        m_calib_params = params;
-    }
+    void setCalibrationParams(const CalibrationParams& params);
+
+    void setCalibrationFile(const std::string& path) { m_calibration_file = path; }
+    bool loadCalibrationFile();
+    bool saveCalibration();
+    bool revertCalibration();
+    void resetCalibration();
+    bool applyFusionSet(const nlohmann::json& params, std::string& err);
+    nlohmann::json fusionState() const;
+    void setFusionDisplayMode(int mode);
+    void setFusionOverlayOptions(bool grid, bool edge);
 
     // perceive capability record fields (de.cap/1 "perceive" state defaults)
     inline const std::string& getCamId() const { return m_cam_id; }
@@ -92,11 +104,10 @@ public:
     inline double getHfov() const { return m_hfov; }
     inline bool getColdspotEnabled() const { return m_hotspot_config.cold_enabled; }
 
-    CalibrationParams& getCalibrationParams() {
-        return m_calib_params;
-    }
+    CalibrationParams getCalibrationParams() const;
 
     void saveCalibrationToConfig();
+    void drawFusionOverlays(cv::Mat& frame) const;
     
     // Rolling Average Filter for temporal smoothing
     class RollingAverageFilter {
@@ -225,7 +236,7 @@ private:
     // Dual camera support
     bool m_dual_camera_enabled = false;
     bool m_display_enabled = false;
-    int m_display_mode = 3;  // 1=separate, 2=side-by-side, 3=overlay, 4=pip
+    std::atomic<int> m_display_mode {3};  // 1=separate, 2=side-by-side, 3=overlay, 4=pip
     bool m_de_camera_draw = false;
     bool m_overlay_shapes_drawn = false;
     cv::VideoCapture m_rgb_capture;
@@ -237,6 +248,11 @@ private:
     int m_rgb_width = 0;
     int m_rgb_height = 0;
     CalibrationParams m_calib_params;
+    CalibrationParams m_saved_calib_params;
+    mutable std::mutex m_calib_mutex;
+    std::string m_calibration_file = "ir_fusion_calibration.json";
+    bool m_fusion_grid = false;
+    bool m_fusion_edge = false;
     
     // Temporal averaging configuration
     bool m_temporal_averaging_enabled = false;
