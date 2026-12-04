@@ -233,7 +233,7 @@ Example:
 ```json
 "camera": {
     "source": "framebus",
-    "frame_bus_channel": "stream",
+    "frame_bus_channel": "ir",
     "frame_bus_socket_dir": "/tmp/de_capture",
     "source_ir_port": "/dev/ttyACM0",
     "output_video_device_name": "DE-TRK",
@@ -255,7 +255,7 @@ Both rings carry I420 frames under the standard `de_framebus` protocol (`de_comm
 
 The rings start when the first thermal frame fixes the image geometry, and they survive the thermal reconnect supervision: after a sensor loss the frames simply resume in the same rings. The v4l2loopback output behind `output_video_device_name` / `output_video_device` keeps working unchanged, with or without the frame bus.
 
-`frame_bus_channel: "stream"` resolves to `/tmp/de_capture/stream.sock` with the default directory. A full `frame_bus_socket` path can replace the channel and directory pair. When `de_capture` stops, the module retries the channel and connects again when `de_capture` returns. Omit `source` and the frame-bus keys to keep the legacy `cv::VideoCapture` device path.
+The shipped configuration uses the dedicated `ir` channel. `frame_bus_channel: "ir"` resolves to `/tmp/de_capture/ir.sock` with the default directory. The shipped `de_capture` configuration fixes this channel to 640x480 at 15 fps, so the fused image follows that size and does not change when the video `stream` channel changes. A full `frame_bus_socket` path can replace the channel and directory pair. When `de_capture` stops, the module retries the channel and connects again when `de_capture` returns. Omit `source` and the frame-bus keys to keep the legacy `cv::VideoCapture` device path.
 
 ## Runtime Keyboard Controls (Display Window)
 
