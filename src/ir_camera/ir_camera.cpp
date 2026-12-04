@@ -1195,6 +1195,8 @@ nlohmann::json CIRCamera::fusionState() const {
         m_calib_params.rotation != m_saved_calib_params.rotation ||
         m_calib_params.alpha != m_saved_calib_params.alpha;
     return nlohmann::json{
+        {"enabled", m_dual_camera_enabled},
+        {"stream", "fused"},
         {"sx", m_calib_params.scale_x},
         {"sy", m_calib_params.scale_y},
         {"ox", frame_width != 0 ? m_calib_params.offset_x / frame_width : 0.0},
