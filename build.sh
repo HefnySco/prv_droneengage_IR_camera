@@ -15,6 +15,18 @@ for arg in "$@"; do
     ADDITIONAL_DEFINES="$ADDITIONAL_DEFINES -D$arg"
 done
 
+# Prefer the distro OpenCV package when the caller did not choose one.
+# A broken or incompatible OpenCV in /usr/local must not make the default
+# build fail; callers can still override this with OpenCV_DIR.
+if [ -z "$OpenCV_DIR" ]; then
+    for opencv_dir in /usr/lib/*/cmake/opencv4 /usr/lib/cmake/opencv4; do
+        if [ -f "$opencv_dir/OpenCVConfig.cmake" ]; then
+            export OpenCV_DIR="$opencv_dir"
+            break
+        fi
+    done
+fi
+
 rm -rf ./build
 mkdir build
 cd build

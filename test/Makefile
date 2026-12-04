@@ -26,8 +26,23 @@ test_thermal_reconnect: test_thermal_reconnect.cpp ../src/ir_camera/ir_camera.o 
 test_framebus_server: test_framebus_server.cpp ../src/ir_camera/framebus_server.hpp ../src/ir_camera/framebus_channel.hpp $(DE_COMMON)/de_framebus/frame_bus_producer.o
 	$(CXX) $(CXXFLAGS) -o $@ test_framebus_server.cpp $(DE_COMMON)/de_framebus/frame_bus_producer.o -lpthread
 
-test_ir_fusion: test_ir_fusion.cpp ../src/ir_camera/ir_camera.o ../src/ir_camera/thermal_source_supervisor.o ../src/ir_camera/video.o $(DE_COMMON)/de_databus/configFile.o $(DE_COMMON)/helpers/helpers.o $(DE_COMMON)/de_framebus/frame_bus_producer.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIBS)
+DE_DATABUS_OBJS = $(DE_COMMON)/de_databus/cap_schema.o \
+	$(DE_COMMON)/de_databus/configFile.o \
+	$(DE_COMMON)/de_databus/de_cpu_aggregator.o \
+	$(DE_COMMON)/de_databus/de_cpu_monitor.o \
+	$(DE_COMMON)/de_databus/de_facade_base.o \
+	$(DE_COMMON)/de_databus/de_message_parser_base.o \
+	$(DE_COMMON)/de_databus/de_module.o \
+	$(DE_COMMON)/de_databus/de_module_health.o \
+	$(DE_COMMON)/de_databus/localConfigFile.o \
+	$(DE_COMMON)/de_databus/udpClient.o \
+	$(DE_COMMON)/de_databus/unixDgramClient.o
+
+test_ir_fusion: test_ir_fusion.cpp ../src/ir_camera/ir_camera.o ../src/ir_camera/thermal_source_supervisor.o ../src/ir_camera/video.o ../src/ir_camera/ir_camera_andruav_message_parser_test.o $(DE_DATABUS_OBJS) $(DE_COMMON)/helpers/helpers.o $(DE_COMMON)/helpers/util_rpi.o $(DE_COMMON)/de_framebus/frame_bus_producer.o
+	$(CXX) $(CXXFLAGS) -DUNIT_TEST -o $@ $^ $(LIBS) -lpthread
+
+../src/ir_camera/ir_camera_andruav_message_parser_test.o: ../src/ir_camera/ir_camera_andruav_message_parser.cpp ../src/ir_camera/ir_camera_andruav_message_parser.hpp
+	$(CXX) $(CXXFLAGS) -DUNIT_TEST -c $< -o $@
 
 ../src/ir_camera/ir_camera.o: ../src/ir_camera/ir_camera.cpp ../src/ir_camera/ir_camera.hpp ../src/ir_camera/thermal_source.hpp ../src/ir_camera/hotspot_detector.hpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -50,7 +65,10 @@ $(DE_COMMON)/de_databus/configFile.o: $(DE_COMMON)/de_databus/configFile.cpp $(D
 $(DE_COMMON)/de_sim/%.o: $(DE_COMMON)/de_sim/%.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(DE_COMMON)/helpers/helpers.o: $(DE_COMMON)/helpers/helpers.cpp
+$(DE_COMMON)/de_databus/%.o: $(DE_COMMON)/de_databus/%.cpp
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(DE_COMMON)/helpers/%.o: $(DE_COMMON)/helpers/%.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 test: $(TARGETS)
@@ -63,4 +81,7 @@ test: $(TARGETS)
 clean:
 	rm -f $(TARGETS) ../src/ir_camera/ir_camera_sim.o ../src/ir_camera/ir_camera.o \
 		../src/ir_camera/thermal_source_supervisor.o ../src/ir_camera/video.o \
-		$(DE_COMMON)/de_databus/configFile.o $(DE_SIM_OBJS)
+		../src/ir_camera/ir_camera_andruav_message_parser_test.o \
+		$(DE_DATABUS_OBJS) $(DE_COMMON)/helpers/helpers.o \
+		$(DE_COMMON)/helpers/util_rpi.o \
+		$(DE_COMMON)/de_framebus/frame_bus_producer.o $(DE_SIM_OBJS)

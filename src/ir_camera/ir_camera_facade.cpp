@@ -75,7 +75,7 @@ void CIRCamera_Facade::sendFusionResult(
       {"ok", ok}
   };
   if (request_id >= 0) message["id"] = request_id;
-  if (!ok && !err.empty()) message["err"] = err;
+  if (!err.empty()) message["err"] = err;
   m_module.sendJMSG(target_party_id, message,
                     TYPE_AndruavMessage_IR_CAMERA_MI48_STATUS, false);
   m_module.sendJMSG(target_party_id, message,
@@ -86,7 +86,8 @@ void CIRCamera_Facade::sendDetectionStatus(
     const std::string &target_party_id, bool enabled) const {
   const Json_de message = {
       {"e", IR_EVENT_DETECTION},
-      {"en", enabled}
+      {"a", enabled ? TrackingTarget_STATUS_TRACKING_ENABLED : TrackingTarget_STATUS_TRACKING_STOPPED},
+      {"b", CIRCameraMain::getInstance().getCameraDirection()}
   };
   m_module.sendJMSG(target_party_id, message,
                     TYPE_AndruavMessage_IR_CAMERA_MI48_STATUS, false);

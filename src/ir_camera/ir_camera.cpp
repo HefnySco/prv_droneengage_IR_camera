@@ -905,83 +905,8 @@ void CIRCamera::processIRFrames() {
         if (m_display_enabled && !output_frame.empty()) {
             cv::imshow(window_name, output_frame);
             int key = cv::waitKey(1) & 0xFF;
-            std::lock_guard<std::mutex> calib_lock(m_calib_mutex);
-            
-            const double scale_step = 0.02;
-            const int offset_step = 2;
-            const double rotation_step = 0.5;
-            
-            if (key == 'q' || key == 27) {
-                std::cout << "Quit requested from display window" << std::endl;
+            if (handleFusionKey(key) == FusionKeyResult::QUIT) {
                 m_process = false;
-            }
-            else if (key == '1') {
-                m_display_mode = 2;
-                std::cout << "Mode: Side-by-side" << std::endl;
-            }
-            else if (key == '2') {
-                m_display_mode = 3;
-                std::cout << "Mode: Overlay" << std::endl;
-            }
-            else if (key == '3') {
-                m_display_mode = 4;
-                std::cout << "Mode: Picture-in-Picture" << std::endl;
-            }
-            else if (key == '+' || key == '=') {
-                m_calib_params.alpha = std::min(1.0, m_calib_params.alpha + 0.1);
-                std::cout << "Alpha: " << m_calib_params.alpha << std::endl;
-            }
-            else if (key == '-') {
-                m_calib_params.alpha = std::max(0.0, m_calib_params.alpha - 0.1);
-                std::cout << "Alpha: " << m_calib_params.alpha << std::endl;
-            }
-            else if (key == 'w') {
-                m_calib_params.scale_y += scale_step;
-                std::cout << "Scale Y: " << m_calib_params.scale_y << std::endl;
-            }
-            else if (key == 's') {
-                m_calib_params.scale_y = std::max(0.1, m_calib_params.scale_y - scale_step);
-                std::cout << "Scale Y: " << m_calib_params.scale_y << std::endl;
-            }
-            else if (key == 'd') {
-                m_calib_params.scale_x += scale_step;
-                std::cout << "Scale X: " << m_calib_params.scale_x << std::endl;
-            }
-            else if (key == 'a') {
-                m_calib_params.scale_x = std::max(0.1, m_calib_params.scale_x - scale_step);
-                std::cout << "Scale X: " << m_calib_params.scale_x << std::endl;
-            }
-            else if (key == 82) { // Up arrow
-                m_calib_params.offset_y -= offset_step;
-                std::cout << "Offset Y: " << m_calib_params.offset_y << std::endl;
-            }
-            else if (key == 84) { // Down arrow
-                m_calib_params.offset_y += offset_step;
-                std::cout << "Offset Y: " << m_calib_params.offset_y << std::endl;
-            }
-            else if (key == 81) { // Left arrow
-                m_calib_params.offset_x -= offset_step;
-                std::cout << "Offset X: " << m_calib_params.offset_x << std::endl;
-            }
-            else if (key == 83) { // Right arrow
-                m_calib_params.offset_x += offset_step;
-                std::cout << "Offset X: " << m_calib_params.offset_x << std::endl;
-            }
-            else if (key == 'z') {
-                m_calib_params.rotation -= rotation_step;
-                std::cout << "Rotation: " << m_calib_params.rotation << " deg" << std::endl;
-            }
-            else if (key == 'x') {
-                m_calib_params.rotation += rotation_step;
-                std::cout << "Rotation: " << m_calib_params.rotation << " deg" << std::endl;
-            }
-            else if (key == 'p') {
-                saveCalibrationToConfig();
-                std::cout << "Calibration saved to config file" << std::endl;
-            }
-            else if (key == 'r') {
-                m_calib_params = CalibrationParams();
-                std::cout << "Reset transformation" << std::endl;
             }
         }
 
@@ -1157,18 +1082,24 @@ bool CIRCamera::applyFusionSet(const nlohmann::json& params, std::string& err) {
         return present ? params[name].get<double>() : 0.0;
     };
     bool present = false;
+    bool clamped = false;
+    auto clamp = [&clamped](const double input, const double low, const double high) -> double {
+        if (input < low || input > high) clamped = true;
+        return std::max(low, std::min(high, input));
+    };
     double value = number("sx", present);
-    if (present) m_calib_params.scale_x = std::max(0.1, std::min(5.0, value));
+    if (present) m_calib_params.scale_x = clamp(value, 0.1, 5.0);
     value = number("sy", present);
-    if (present) m_calib_params.scale_y = std::max(0.1, std::min(5.0, value));
+    if (present) m_calib_params.scale_y = clamp(value, 0.1, 5.0);
     value = number("ox", present);
-    if (present) m_calib_params.offset_x = static_cast<int>(std::lround(std::max(-1.0, std::min(1.0, value)) * frame_width));
+    if (present) m_calib_params.offset_x = static_cast<int>(std::lround(clamp(value, -1.0, 1.0) * frame_width));
     value = number("oy", present);
-    if (present) m_calib_params.offset_y = static_cast<int>(std::lround(std::max(-1.0, std::min(1.0, value)) * frame_height));
+    if (present) m_calib_params.offset_y = static_cast<int>(std::lround(clamp(value, -1.0, 1.0) * frame_height));
     value = number("rot", present);
-    if (present) m_calib_params.rotation = std::max(-180.0, std::min(180.0, value));
+    if (present) m_calib_params.rotation = clamp(value, -180.0, 180.0);
     value = number("al", present);
-    if (present) m_calib_params.alpha = std::max(0.0, std::min(1.0, value));
+    if (present) m_calib_params.alpha = clamp(value, 0.0, 1.0);
+    if (clamped) err = "one or more fusion values were clamped";
     value = number("mode", present);
     if (present) {
         const int mode = static_cast<int>(value);
@@ -1181,6 +1112,63 @@ bool CIRCamera::applyFusionSet(const nlohmann::json& params, std::string& err) {
     if (params.contains("grid") && params["grid"].is_boolean()) m_fusion_grid = params["grid"].get<bool>();
     if (params.contains("edge") && params["edge"].is_boolean()) m_fusion_edge = params["edge"].get<bool>();
     return true;
+}
+
+CIRCamera::FusionKeyResult CIRCamera::handleFusionKey(int key) {
+    if (key == 'q' || key == 27) {
+        std::cout << "Quit requested from display window" << std::endl;
+        return FusionKeyResult::QUIT;
+    }
+
+    if (key == '1' || key == '2' || key == '3') {
+        const int mode = key == '1' ? 2 : (key == '2' ? 3 : 4);
+        std::string err;
+        if (!applyFusionSet(nlohmann::json{{"mode", mode}}, err)) {
+            std::cerr << "Fusion mode key rejected: " << err << std::endl;
+        }
+        std::cout << "Mode: " << (mode == 2 ? "Side-by-side" : (mode == 3 ? "Overlay" : "Picture-in-Picture")) << std::endl;
+        return FusionKeyResult::HANDLED;
+    }
+
+    if (key == 'p') {
+        const bool ok = saveCalibration();
+        std::cout << (ok ? "Calibration saved" : "Calibration save failed") << std::endl;
+        return FusionKeyResult::HANDLED;
+    }
+
+    if (key == 'r') {
+        resetCalibration();
+        std::cout << "Reset transformation" << std::endl;
+        return FusionKeyResult::HANDLED;
+    }
+
+    const CalibrationParams current = getCalibrationParams();
+    const double frame_width = m_rgb_width > 0 ? m_rgb_width : 640;
+    const double frame_height = m_rgb_height > 0 ? m_rgb_height : 480;
+    const double scale_step = 0.02;
+    const int offset_step = 2;
+    const double rotation_step = 0.5;
+    nlohmann::json patch;
+
+    if (key == '+' || key == '=') patch["al"] = current.alpha + 0.1;
+    else if (key == '-') patch["al"] = current.alpha - 0.1;
+    else if (key == 'w') patch["sy"] = current.scale_y + scale_step;
+    else if (key == 's') patch["sy"] = current.scale_y - scale_step;
+    else if (key == 'd') patch["sx"] = current.scale_x + scale_step;
+    else if (key == 'a') patch["sx"] = current.scale_x - scale_step;
+    else if (key == 82) patch["oy"] = frame_height != 0 ? (current.offset_y - offset_step) / frame_height : 0.0;
+    else if (key == 84) patch["oy"] = frame_height != 0 ? (current.offset_y + offset_step) / frame_height : 0.0;
+    else if (key == 81) patch["ox"] = frame_width != 0 ? (current.offset_x - offset_step) / frame_width : 0.0;
+    else if (key == 83) patch["ox"] = frame_width != 0 ? (current.offset_x + offset_step) / frame_width : 0.0;
+    else if (key == 'z') patch["rot"] = current.rotation - rotation_step;
+    else if (key == 'x') patch["rot"] = current.rotation + rotation_step;
+    else return FusionKeyResult::IGNORED;
+
+    std::string err;
+    if (!applyFusionSet(patch, err)) {
+        std::cerr << "Fusion key rejected: " << err << std::endl;
+    }
+    return FusionKeyResult::HANDLED;
 }
 
 nlohmann::json CIRCamera::fusionState() const {

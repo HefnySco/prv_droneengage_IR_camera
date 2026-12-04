@@ -94,6 +94,12 @@ public:
     bool revertCalibration();
     void resetCalibration();
     bool applyFusionSet(const nlohmann::json& params, std::string& err);
+    enum class FusionKeyResult {
+        IGNORED = 0,
+        HANDLED = 1,
+        QUIT = 2
+    };
+    FusionKeyResult handleFusionKey(int key);
     nlohmann::json fusionState() const;
     void setFusionDisplayMode(int mode);
     void setFusionOverlayOptions(bool grid, bool edge);

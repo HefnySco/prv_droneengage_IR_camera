@@ -5,8 +5,10 @@
 #include <unistd.h>
 
 #include "../src/ir_camera/ir_camera.hpp"
+#include "../src/ir_camera/ir_camera_andruav_message_parser.hpp"
 
 using de::ir_camera::CIRCamera;
+using de::ir_camera::CIRCameraAndruavMessageParser;
 
 static int failures = 0;
 
@@ -50,6 +52,35 @@ int main()
         check(near(state["al"].get<double>(), 0.0), "alpha clamps at 0");
         check(state["grid"].get<bool>() && state["edge"].get<bool>(), "grid and edge states are kept");
         check(state["dirty"].get<bool>(), "a changed calibration is dirty");
+    }
+
+    {
+        CIRCamera camera(nullptr);
+        auto& parser = CIRCameraAndruavMessageParser::getInstance();
+        parser.setFusionCameraForTesting(&camera);
+        Json_de message;
+        message[ANDRUAV_PROTOCOL_MESSAGE_CMD] = {
+            {"a", IR_ACTION_FUSION_SET}, {"id", 91},
+            {"sx", 9.0}, {"sy", 0.01}, {"ox", 2.0}, {"oy", -2.0},
+            {"rot", 200.0}, {"al", -1.0}, {"mode", 3}
+        };
+        parser.clearFusionTestEvents();
+        parser.parseCommandForTest(message, TYPE_AndruavMessage_IR_CAMERA_MI48_ACTION);
+        const nlohmann::json state = camera.fusionState();
+        check(near(state["sx"].get<double>(), 5.0), "parser fusion set clamps scale x");
+        check(near(state["sy"].get<double>(), 0.1), "parser fusion set clamps scale y");
+        check(near(state["ox"].get<double>(), 1.0), "parser fusion set clamps offset x");
+        check(near(state["oy"].get<double>(), -1.0), "parser fusion set clamps offset y");
+        check(near(state["rot"].get<double>(), 180.0), "parser fusion set clamps rotation");
+        check(near(state["al"].get<double>(), 0.0), "parser fusion set clamps alpha");
+        const nlohmann::json result = parser.lastFusionResultForTest();
+        check(result.value("e", -1) == IR_EVENT_RESULT, "parser fusion set sends result");
+        check(result.value("ok", false), "parser fusion set result stays accepted");
+        check(result.value("err", "").find("clamped") != std::string::npos, "parser fusion result reports clamping");
+        check(result.value("id", -1) == 91, "parser fusion result echoes the request id");
+        const nlohmann::json status = parser.lastFusionStatusForTest();
+        check(status.value("e", -1) == IR_EVENT_FUSION, "parser fusion set sends fusion state");
+        check(near(status.value("sx", 0.0), 5.0), "parser fusion state reports the clamped scale");
     }
 
     {
@@ -106,6 +137,18 @@ int main()
         check(near(state["ox"].get<double>(), 0.0) && near(state["sx"].get<double>(), 1.0),
               "reset returns to the defaults");
         check(state["dirty"].get<bool>(), "reset is dirty against the saved value");
+    }
+
+    {
+        CIRCamera camera(nullptr);
+        check(camera.handleFusionKey('d') == CIRCamera::FusionKeyResult::HANDLED, "local scale x key is handled");
+        check(near(camera.fusionState()["sx"].get<double>(), 1.02), "local scale x key uses calibration control");
+        for (int i = 0; i < 300; ++i) camera.handleFusionKey('d');
+        check(near(camera.fusionState()["sx"].get<double>(), 5.0), "local scale x key is clamped");
+        check(camera.handleFusionKey(83) == CIRCamera::FusionKeyResult::HANDLED, "local right-arrow key is handled");
+        check(camera.fusionState()["ox"].get<double>() > 0.0, "local right-arrow key moves offset");
+        check(camera.handleFusionKey('1') == CIRCamera::FusionKeyResult::HANDLED, "local mode key is handled");
+        check(camera.fusionState()["mode"].get<int>() == 2, "local mode key uses fusion mode control");
     }
 
     {

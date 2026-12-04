@@ -43,6 +43,16 @@ namespace de
         public:
             ~CIRCameraAndruavMessageParser() {}
 
+#ifdef UNIT_TEST
+            void parseCommandForTest(Json_de &andruav_message, int messageType) {
+                parseCommand(andruav_message, nullptr, 0, messageType, 0);
+            }
+            void setFusionCameraForTesting(CIRCamera* camera);
+            void clearFusionTestEvents();
+            const Json_de& lastFusionResultForTest() const;
+            const Json_de& lastFusionStatusForTest() const;
+#endif
+
         protected:
             void parseRemoteExecute(Json_de &andruav_message) override;
             void parseCommand(Json_de &andruav_message, const char *full_message, const int &full_message_length, int messageType, uint32_t permission) override;
@@ -57,9 +67,6 @@ namespace de
                 return true;
             }
 
-        private:
-            de::ir_camera::CIRCameraMain &m_ir_camera_main = de::ir_camera::CIRCameraMain::getInstance();
-            de::ir_camera::CIRCamera_Facade &m_ir_camera_facade = de::ir_camera::CIRCamera_Facade::getInstance();
         };
 
     };
