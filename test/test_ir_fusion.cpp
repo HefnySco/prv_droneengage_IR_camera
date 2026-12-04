@@ -1,0 +1,125 @@
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <unistd.h>
+
+#include "../src/ir_camera/ir_camera.hpp"
+
+using de::ir_camera::CIRCamera;
+
+static int failures = 0;
+
+static void check(bool condition, const char* text)
+{
+    if (condition)
+    {
+        std::cout << "PASS " << text << std::endl;
+    }
+    else
+    {
+        std::cout << "FAIL " << text << std::endl;
+        ++failures;
+    }
+}
+
+static bool near(double a, double b)
+{
+    return std::fabs(a - b) < 0.0001;
+}
+
+int main()
+{
+    const std::string base = "/tmp/test_ir_fusion_" + std::to_string(::getpid());
+
+    {
+        CIRCamera camera(nullptr);
+        std::string err;
+        const nlohmann::json set = {
+            {"sx", 9.0}, {"sy", 0.01}, {"ox", 2.0}, {"oy", -2.0},
+            {"rot", 200.0}, {"al", -1.0}, {"mode", 3},
+            {"grid", true}, {"edge", true}
+        };
+        check(camera.applyFusionSet(set, err), "fusion set payload is accepted");
+        const nlohmann::json state = camera.fusionState();
+        check(near(state["sx"].get<double>(), 5.0), "scale x clamps at 5");
+        check(near(state["sy"].get<double>(), 0.1), "scale y clamps at 0.1");
+        check(near(state["ox"].get<double>(), 1.0), "offset x clamps at +1 fraction");
+        check(near(state["oy"].get<double>(), -1.0), "offset y clamps at -1 fraction");
+        check(near(state["rot"].get<double>(), 180.0), "rotation clamps at 180");
+        check(near(state["al"].get<double>(), 0.0), "alpha clamps at 0");
+        check(state["grid"].get<bool>() && state["edge"].get<bool>(), "grid and edge states are kept");
+        check(state["dirty"].get<bool>(), "a changed calibration is dirty");
+    }
+
+    {
+        CIRCamera camera(nullptr);
+        const std::string path = base + "_old.json";
+        {
+            std::ofstream output(path);
+            output << R"({"sx":1.2,"sy":1.1,"px":64,"py":-48,"rot":5,"al":0.7})";
+        }
+        camera.setCalibrationFile(path);
+        check(camera.loadCalibrationFile(), "old pixel calibration file loads");
+        const nlohmann::json state = camera.fusionState();
+        check(near(state["ox"].get<double>(), 0.1), "old pixel x converts with the 640 wide fused frame");
+        check(near(state["oy"].get<double>(), -0.1), "old pixel y converts with the 480 high fused frame");
+    }
+
+    {
+        CIRCamera camera(nullptr);
+        const std::string path = base + "_save.json";
+        camera.setCalibrationFile(path);
+        std::string err;
+        check(camera.applyFusionSet(nlohmann::json{{"ox", 0.25}, {"oy", -0.2}, {"al", 0.8}}, err),
+              "fusion values before save are accepted");
+        check(camera.saveCalibration(), "save calibration succeeds");
+        std::ifstream input(path);
+        nlohmann::json saved;
+        input >> saved;
+        check(near(saved["ox"].get<double>(), 0.25), "save file stores fractional ox");
+        check(near(saved["oy"].get<double>(), -0.2), "save file stores fractional oy");
+
+        CIRCamera loaded(nullptr);
+        loaded.setCalibrationFile(path);
+        check(loaded.loadCalibrationFile(), "saved calibration loads after restart");
+        const nlohmann::json loaded_state = loaded.fusionState();
+        check(near(loaded_state["ox"].get<double>(), 0.25), "reload keeps ox");
+        check(near(loaded_state["oy"].get<double>(), -0.2), "reload keeps oy");
+        check(!loaded_state["dirty"].get<bool>(), "reloaded calibration is clean");
+    }
+
+    {
+        CIRCamera camera(nullptr);
+        const std::string path = base + "_revert.json";
+        camera.setCalibrationFile(path);
+        std::string err;
+        camera.applyFusionSet(nlohmann::json{{"ox", 0.2}}, err);
+        camera.saveCalibration();
+        camera.applyFusionSet(nlohmann::json{{"ox", 0.4}}, err);
+        check(near(camera.fusionState()["ox"].get<double>(), 0.4), "unsaved change is active before revert");
+        check(camera.revertCalibration(), "revert succeeds");
+        check(near(camera.fusionState()["ox"].get<double>(), 0.2), "revert returns to the saved value");
+        check(!camera.fusionState()["dirty"].get<bool>(), "reverted calibration is clean");
+        camera.resetCalibration();
+        const nlohmann::json state = camera.fusionState();
+        check(near(state["ox"].get<double>(), 0.0) && near(state["sx"].get<double>(), 1.0),
+              "reset returns to the defaults");
+        check(state["dirty"].get<bool>(), "reset is dirty against the saved value");
+    }
+
+    {
+        CIRCamera camera(nullptr);
+        std::string err;
+        check(!camera.applyFusionSet(nlohmann::json{{"mode", 1}}, err), "invalid fusion mode is rejected");
+        check(!err.empty(), "invalid fusion mode returns an error text");
+    }
+
+    if (failures == 0)
+    {
+        std::cout << "ALL PASS" << std::endl;
+        return 0;
+    }
+    std::cout << failures << " FAILURES" << std::endl;
+    return 1;
+}

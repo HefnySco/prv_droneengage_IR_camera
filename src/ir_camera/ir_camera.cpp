@@ -1150,8 +1150,8 @@ void CIRCamera::setFusionOverlayOptions(bool grid, bool edge) {
 
 bool CIRCamera::applyFusionSet(const nlohmann::json& params, std::string& err) {
     std::lock_guard<std::mutex> lock(m_calib_mutex);
-    const double frame_width = m_rgb_width > 0 ? m_rgb_width : (m_thermal_width > 0 ? m_thermal_width : 640);
-    const double frame_height = m_rgb_height > 0 ? m_rgb_height : (m_thermal_height > 0 ? m_thermal_height : 480);
+    const double frame_width = m_rgb_width > 0 ? m_rgb_width : 640;
+    const double frame_height = m_rgb_height > 0 ? m_rgb_height : 480;
     auto number = [&params](const char* name, bool& present) -> double {
         present = params.contains(name) && params[name].is_number();
         return present ? params[name].get<double>() : 0.0;
@@ -1185,8 +1185,8 @@ bool CIRCamera::applyFusionSet(const nlohmann::json& params, std::string& err) {
 
 nlohmann::json CIRCamera::fusionState() const {
     std::lock_guard<std::mutex> lock(m_calib_mutex);
-    const double frame_width = m_rgb_width > 0 ? m_rgb_width : (m_thermal_width > 0 ? m_thermal_width : 640);
-    const double frame_height = m_rgb_height > 0 ? m_rgb_height : (m_thermal_height > 0 ? m_thermal_height : 480);
+    const double frame_width = m_rgb_width > 0 ? m_rgb_width : 640;
+    const double frame_height = m_rgb_height > 0 ? m_rgb_height : 480;
     const bool dirty =
         m_calib_params.scale_x != m_saved_calib_params.scale_x ||
         m_calib_params.scale_y != m_saved_calib_params.scale_y ||

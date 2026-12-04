@@ -506,6 +506,7 @@ void CIRCameraMain::enableDetection() {
 
     // ACK
     m_ir_camera_facade.sendIRCameraStatus(std::string(""), TrackingTarget_STATUS_TRACKING_ENABLED);
+    m_ir_camera_facade.sendDetectionStatus(std::string(""), true);
 }
 
 void CIRCameraMain::stopDetection() {
@@ -524,6 +525,7 @@ void CIRCameraMain::stopDetection() {
     }
 
     m_ir_camera_facade.sendIRCameraStatus(std::string(""), TrackingTarget_STATUS_TRACKING_STOPPED);
+    m_ir_camera_facade.sendDetectionStatus(std::string(""), false);
 }
 
 void CIRCameraMain::pauseDetection() {
@@ -536,6 +538,7 @@ void CIRCameraMain::pauseDetection() {
     if (m_camera) {
         m_camera.get()->pause();
     }
+    m_ir_camera_facade.sendDetectionStatus(std::string(""), false);
 }
 
 

@@ -49,6 +49,7 @@ namespace ir_camera
             void sendIRCameraStatus(const std::string& target_party_id, const int status) const;
             void sendFusionStatus(const std::string& target_party_id, const Json_de& fusion_state, int request_id = -1) const;
             void sendFusionResult(const std::string& target_party_id, int request_id, bool ok, const std::string& err) const;
+            void sendDetectionStatus(const std::string& target_party_id, bool enabled) const;
             void sendCameraOverlayHotCold(const std::string& target_party_id,
                                           const float& hot_x, const float& hot_y,
                                           const float& cold_x, const float& cold_y,

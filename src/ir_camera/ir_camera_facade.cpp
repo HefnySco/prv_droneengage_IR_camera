@@ -82,6 +82,18 @@ void CIRCamera_Facade::sendFusionResult(
                     TYPE_AndruavMessage_IR_CAMERA_MI48_STATUS, true);
 }
 
+void CIRCamera_Facade::sendDetectionStatus(
+    const std::string &target_party_id, bool enabled) const {
+  const Json_de message = {
+      {"e", IR_EVENT_DETECTION},
+      {"en", enabled}
+  };
+  m_module.sendJMSG(target_party_id, message,
+                    TYPE_AndruavMessage_IR_CAMERA_MI48_STATUS, false);
+  m_module.sendJMSG(target_party_id, message,
+                    TYPE_AndruavMessage_IR_CAMERA_MI48_STATUS, true);
+}
+
 /**
  * Sends the hot/cold '+' markers to de_camera as two "crosshair" shapes in a
  * single batched message. Coordinates are normalized [0..1] against the

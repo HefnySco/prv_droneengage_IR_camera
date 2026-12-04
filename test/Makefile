@@ -1,7 +1,7 @@
 CXX = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra -g $(shell pkg-config --cflags opencv4)
 LIBS = $(shell pkg-config --libs opencv4)
-TARGETS = test_hotspot test_ir_sim test_thermal_reconnect test_framebus_server
+TARGETS = test_hotspot test_ir_sim test_thermal_reconnect test_framebus_server test_ir_fusion
 
 DE_COMMON = ../src/de_common
 DE_SIM_OBJS = $(DE_COMMON)/de_sim/de_sensor_driver_base.o \
@@ -25,6 +25,9 @@ test_thermal_reconnect: test_thermal_reconnect.cpp ../src/ir_camera/ir_camera.o 
 
 test_framebus_server: test_framebus_server.cpp ../src/ir_camera/framebus_server.hpp ../src/ir_camera/framebus_channel.hpp $(DE_COMMON)/de_framebus/frame_bus_producer.o
 	$(CXX) $(CXXFLAGS) -o $@ test_framebus_server.cpp $(DE_COMMON)/de_framebus/frame_bus_producer.o -lpthread
+
+test_ir_fusion: test_ir_fusion.cpp ../src/ir_camera/ir_camera.o ../src/ir_camera/thermal_source_supervisor.o ../src/ir_camera/video.o $(DE_COMMON)/de_databus/configFile.o $(DE_COMMON)/helpers/helpers.o $(DE_COMMON)/de_framebus/frame_bus_producer.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIBS)
 
 ../src/ir_camera/ir_camera.o: ../src/ir_camera/ir_camera.cpp ../src/ir_camera/ir_camera.hpp ../src/ir_camera/thermal_source.hpp ../src/ir_camera/hotspot_detector.hpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -55,6 +58,7 @@ test: $(TARGETS)
 	./test_ir_sim
 	./test_thermal_reconnect
 	./test_framebus_server
+	./test_ir_fusion
 
 clean:
 	rm -f $(TARGETS) ../src/ir_camera/ir_camera_sim.o ../src/ir_camera/ir_camera.o \
