@@ -203,6 +203,8 @@ private:
     cv::Mat sideBySide(const cv::Mat& rgb_image, const cv::Mat& thermal_image);
     cv::Mat pictureInPicture(const cv::Mat& rgb_image, const cv::Mat& thermal_image, double pip_scale = 0.3);
     bool initRGBCamera(const std::string& source_video_device);
+
+private:
     std::atomic<bool> m_process{false};
     std::string m_thermal_port;
 

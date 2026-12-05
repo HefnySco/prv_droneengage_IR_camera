@@ -44,6 +44,7 @@ private:
     /// one thermal_spots feed message -> one rendered frame
     void onThermalSpots (const de::sim::FeedMessage& msg);
 
+private:
     ThermalFrameCallback m_frame_callback;
 };
 

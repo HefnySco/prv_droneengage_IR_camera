@@ -62,6 +62,7 @@ namespace ir_camera
             /// leaves the message untouched = legacy draw-on-all-cameras
             void applyOverlayTarget(Json_de& message) const;
 
+        protected:
             mutable uint32_t m_overlay_send_count = 0;
 
     };

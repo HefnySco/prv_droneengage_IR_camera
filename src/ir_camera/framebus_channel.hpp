@@ -205,6 +205,7 @@ private:
     bool mapRing   (const channel_wire::FrameBusChannelReply& reply);
     bool latest    (FrameBusChannelView& out);
 
+private:
     std::string m_socket_path;
     std::string m_who;
     uint32_t    m_req_width  = 0;
