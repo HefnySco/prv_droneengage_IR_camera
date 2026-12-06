@@ -30,7 +30,7 @@
     "dual_camera": {
         "enabled": true,
         "display": true,  // Show live window display
-        "display_mode": 3,  // 1=separate, 2=side-by-side, 3=overlay, 4=pip
+        "display_mode": 3,  // 1=IR only, 2=video only, 3=overlay, 4=pip
         "calibration": {
             "scale_x": 1.0,
             "scale_y": 1.0,

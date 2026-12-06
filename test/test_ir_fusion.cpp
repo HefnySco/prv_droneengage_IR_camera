@@ -148,13 +148,39 @@ int main()
         check(camera.handleFusionKey(83) == CIRCamera::FusionKeyResult::HANDLED, "local right-arrow key is handled");
         check(camera.fusionState()["ox"].get<double>() > 0.0, "local right-arrow key moves offset");
         check(camera.handleFusionKey('1') == CIRCamera::FusionKeyResult::HANDLED, "local mode key is handled");
-        check(camera.fusionState()["mode"].get<int>() == 2, "local mode key uses fusion mode control");
+        check(camera.fusionState()["mode"].get<int>() == 1, "local mode key uses fusion mode control");
+        check(camera.handleFusionKey('2') == CIRCamera::FusionKeyResult::HANDLED, "local video-only key is handled");
+        check(camera.fusionState()["mode"].get<int>() == 2, "local video-only key uses fusion mode control");
+    }
+
+    {
+        CIRCamera camera(nullptr);
+        const cv::Mat rgb_frame(480, 640, CV_8UC3, cv::Scalar(200, 10, 10));
+        const cv::Mat thermal_frame(80, 80, CV_8UC3, cv::Scalar(10, 10, 200));
+
+        const cv::Mat ir_only = camera.combineOutputFrameForTest(rgb_frame, thermal_frame, true, 640, 480, 1);
+        check(ir_only.cols == 640 && ir_only.rows == 480, "IR-only output keeps the fixed stream size");
+        const cv::Vec3b ir_pixel = ir_only.at<cv::Vec3b>(240, 320);
+        check(ir_pixel[2] > 100 && ir_pixel[0] < 100, "IR-only output shows the thermal image");
+
+        const cv::Mat video_only = camera.combineOutputFrameForTest(rgb_frame, thermal_frame, true, 640, 480, 2);
+        check(video_only.cols == 640 && video_only.rows == 480, "video-only output keeps the fixed stream size");
+        const cv::Vec3b video_pixel = video_only.at<cv::Vec3b>(240, 320);
+        check(video_pixel[0] > 100 && video_pixel[2] < 100, "video-only output shows the RGB image");
+
+        const cv::Mat missing_video = camera.combineOutputFrameForTest(cv::Mat(), thermal_frame, true, 640, 480, 2);
+        check(missing_video.cols == 640 && missing_video.rows == 480, "missing RGB still keeps the fixed stream size");
+        const cv::Vec3b missing_pixel = missing_video.at<cv::Vec3b>(240, 320);
+        check(missing_pixel[0] == 0 && missing_pixel[1] == 0 && missing_pixel[2] == 0,
+              "missing RGB in video-only mode gives a black frame");
     }
 
     {
         CIRCamera camera(nullptr);
         std::string err;
-        check(!camera.applyFusionSet(nlohmann::json{{"mode", 1}}, err), "invalid fusion mode is rejected");
+        check(camera.applyFusionSet(nlohmann::json{{"mode", 1}}, err), "IR-only fusion mode is accepted");
+        check(camera.applyFusionSet(nlohmann::json{{"mode", 2}}, err), "video-only fusion mode is accepted");
+        check(!camera.applyFusionSet(nlohmann::json{{"mode", 5}}, err), "invalid fusion mode is rejected");
         check(!err.empty(), "invalid fusion mode returns an error text");
     }
 

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <errno.h>
 #include <opencv2/core/ocl.hpp>
 #include <opencv2/opencv.hpp>
@@ -802,15 +803,19 @@ void CIRCamera::processIRFrames() {
             // the output frame (display-mode aware).
             const bool should_skip_overlay = (frame_counter % m_frames_to_skip_between_messages) != 0;
             if (!should_skip_overlay && m_callback_camera) {
-                const bool rgb_active = m_dual_camera_enabled && !rgb_frame.empty();
-                const cv::Point2f hot_out = mapThermalToOutputPoint(hot_point, rgb_active);
-                const cv::Point2f cold_out = mapThermalToOutputPoint(cold_point, rgb_active);
-                const float marker_arm = cv::norm(mapThermalToOutputPoint(hot_point + cv::Point(0, marker_size), rgb_active) - hot_out);
-                m_callback_camera->onCameraOverlayHotCold(
-                    hot_out.x, hot_out.y,
-                    cold_out.x, cold_out.y,
-                    marker_arm);
-                m_overlay_shapes_drawn = true;
+                if (m_dual_camera_enabled && m_display_mode == 2) {
+                    clearCameraOverlayShapes();
+                } else {
+                    const bool rgb_active = m_dual_camera_enabled && !rgb_frame.empty();
+                    const cv::Point2f hot_out = mapThermalToOutputPoint(hot_point, rgb_active);
+                    const cv::Point2f cold_out = mapThermalToOutputPoint(cold_point, rgb_active);
+                    const float marker_arm = cv::norm(mapThermalToOutputPoint(hot_point + cv::Point(0, marker_size), rgb_active) - hot_out);
+                    m_callback_camera->onCameraOverlayHotCold(
+                        hot_out.x, hot_out.y,
+                        cold_out.x, cold_out.y,
+                        marker_arm);
+                    m_overlay_shapes_drawn = true;
+                }
             }
         } else {
             // Red + for hot point
@@ -834,25 +839,7 @@ void CIRCamera::processIRFrames() {
                      cv::Scalar(255, 0, 0), marker_thickness);
         }
 
-        // Combine frames based on display mode
-        if (m_dual_camera_enabled && !rgb_frame.empty()) {
-            switch (m_display_mode) {
-                case 2: // Side-by-side
-                    output_frame = sideBySide(rgb_frame, display_frame);
-                    break;
-                case 3: // Overlay
-                    output_frame = overlayThermalOnRGB(rgb_frame, display_frame);
-                    break;
-                case 4: // Picture-in-Picture
-                    output_frame = pictureInPicture(rgb_frame, display_frame);
-                    break;
-                default: // Thermal only
-                    output_frame = display_frame;
-                    break;
-            }
-        } else {
-            output_frame = display_frame;
-        }
+        output_frame = combineOutputFrame(rgb_frame, display_frame);
 
         // Fusion diagnostics belong to the final fused output in every display mode.
         drawFusionOverlays(output_frame);
@@ -947,16 +934,6 @@ cv::Point2f CIRCamera::mapThermalToOutputPoint(const cv::Point2f& point, const b
         out.y = point.y / m_thermal_height;
     } else {
         switch (m_display_mode) {
-        case 2: {
-            // side-by-side: thermal resized to RGB height and appended right
-            // (mirrors sideBySide())
-            const double scale = static_cast<double>(m_rgb_height) / m_thermal_height;
-            const int thermal_out_width = (static_cast<int>(m_thermal_width * scale) + 1) & ~1;
-            const int total_width = m_rgb_width + thermal_out_width;
-            out.x = (m_rgb_width + point.x * scale) / total_width;
-            out.y = (point.y * scale) / m_rgb_height;
-            break;
-        }
         case 3: {
             // overlay: thermal resized to RGB dims then warped by the
             // calibration affine (mirrors overlayThermalOnRGB()/stretchImage())
@@ -1062,7 +1039,7 @@ CIRCamera::CalibrationParams CIRCamera::getCalibrationParams() const {
 }
 
 void CIRCamera::setFusionDisplayMode(int mode) {
-    if (mode < 2 || mode > 4) return;
+    if (mode < 1 || mode > 4) return;
     std::lock_guard<std::mutex> lock(m_calib_mutex);
     m_display_mode = mode;
 }
@@ -1103,8 +1080,8 @@ bool CIRCamera::applyFusionSet(const nlohmann::json& params, std::string& err) {
     value = number("mode", present);
     if (present) {
         const int mode = static_cast<int>(value);
-        if (mode < 2 || mode > 4) {
-            err = "mode must be 2, 3 or 4";
+        if (mode < 1 || mode > 4) {
+            err = "mode must be 1, 2, 3 or 4";
             return false;
         }
         m_display_mode = mode;
@@ -1120,13 +1097,15 @@ CIRCamera::FusionKeyResult CIRCamera::handleFusionKey(int key) {
         return FusionKeyResult::QUIT;
     }
 
-    if (key == '1' || key == '2' || key == '3') {
-        const int mode = key == '1' ? 2 : (key == '2' ? 3 : 4);
+    if (key == '1' || key == '2' || key == '3' || key == '4') {
+        const int mode = key - '0';
         std::string err;
         if (!applyFusionSet(nlohmann::json{{"mode", mode}}, err)) {
             std::cerr << "Fusion mode key rejected: " << err << std::endl;
         }
-        std::cout << "Mode: " << (mode == 2 ? "Side-by-side" : (mode == 3 ? "Overlay" : "Picture-in-Picture")) << std::endl;
+        const char* mode_name = mode == 1 ? "IR only" :
+            (mode == 2 ? "Video only" : (mode == 3 ? "Overlay" : "Picture-in-Picture"));
+        std::cout << "Mode: " << mode_name << std::endl;
         return FusionKeyResult::HANDLED;
     }
 
@@ -1228,7 +1207,7 @@ bool CIRCamera::loadCalibrationFile() {
         m_saved_calib_params = m_calib_params;
         if (data.contains("mode") && data["mode"].is_number_integer()) {
             const int mode = data["mode"].get<int>();
-            if (mode >= 2 && mode <= 4) m_display_mode = mode;
+            if (mode >= 1 && mode <= 4) m_display_mode = mode;
         }
         if (data.contains("edge") && data["edge"].is_boolean()) m_fusion_edge = data["edge"].get<bool>();
         if (data.contains("grid") && data["grid"].is_boolean()) m_fusion_grid = data["grid"].get<bool>();
@@ -1304,6 +1283,40 @@ void CIRCamera::drawFusionOverlays(cv::Mat& frame) const {
     }
 }
 
+cv::Mat CIRCamera::combineOutputFrame(const cv::Mat& rgb_frame, const cv::Mat& display_frame) {
+    if (!m_dual_camera_enabled || m_rgb_width <= 0 || m_rgb_height <= 0) {
+        return display_frame;
+    }
+
+    const cv::Size output_size(m_rgb_width, m_rgb_height);
+    cv::Mat video_frame = rgb_frame;
+    if (!video_frame.empty()
+        && (video_frame.cols != m_rgb_width || video_frame.rows != m_rgb_height)) {
+        cv::resize(video_frame, video_frame, output_size, 0, 0, cv::INTER_LINEAR);
+    }
+    auto thermal_only_output = [&display_frame, &output_size]() {
+        cv::Mat resized;
+        cv::resize(display_frame, resized, output_size, 0, 0, cv::INTER_LINEAR);
+        return resized;
+    };
+
+    switch (m_display_mode) {
+        case 1:
+            return thermal_only_output();
+        case 2:
+            if (!video_frame.empty()) return video_frame;
+            return cv::Mat::zeros(output_size, display_frame.type());
+        case 3:
+            if (!video_frame.empty()) return overlayThermalOnRGB(video_frame, display_frame);
+            return thermal_only_output();
+        case 4:
+            if (!video_frame.empty()) return pictureInPicture(video_frame, display_frame);
+            return thermal_only_output();
+        default:
+            return thermal_only_output();
+    }
+}
+
 cv::Mat CIRCamera::stretchImage(const cv::Mat& image, double scale_x, double scale_y, 
                                   int offset_x, int offset_y, double rotation) {
     int h = image.rows;
@@ -1337,32 +1350,6 @@ cv::Mat CIRCamera::overlayThermalOnRGB(const cv::Mat& rgb_image, const cv::Mat& 
     cv::Mat result;
     cv::addWeighted(rgb_image, 1.0 - calibration.alpha, 
                     thermal_stretched, calibration.alpha, 0, result);
-    return result;
-}
-
-cv::Mat CIRCamera::sideBySide(const cv::Mat& rgb_image, const cv::Mat& thermal_image) {
-    cv::Mat thermal_resized;
-    double scale = static_cast<double>(rgb_image.rows) / thermal_image.rows;
-    
-    // Calculate new dimensions and ensure they are even (required for YUV420)
-    int new_width = static_cast<int>(thermal_image.cols * scale);
-    int new_height = static_cast<int>(thermal_image.rows * scale);
-    
-    // Round to nearest even number
-    new_width = (new_width + 1) & ~1;
-    new_height = (new_height + 1) & ~1;
-    
-    cv::resize(thermal_image, thermal_resized, cv::Size(new_width, new_height), 0, 0, cv::INTER_LINEAR);
-    
-    // Ensure result width is also even
-    cv::Mat result;
-    cv::hconcat(rgb_image, thermal_resized, result);
-    
-    // If concatenated result has odd width, crop by 1 pixel
-    if (result.cols % 2 != 0) {
-        result = result(cv::Rect(0, 0, result.cols - 1, result.rows));
-    }
-    
     return result;
 }
 

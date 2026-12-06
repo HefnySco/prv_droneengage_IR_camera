@@ -97,7 +97,7 @@ This creates 5 virtual devices with named labels. Modules reference these labels
 ## Key Features
 
 - **Hot/Cold Point Detection**: Real-time identification of the hottest and coldest locations in the thermal frame
-- **RGB + IR Fusion**: Optional dual-camera mode with multiple display modes (overlay, side-by-side, picture-in-picture)
+- **RGB + IR Fusion**: Optional dual-camera mode with multiple display modes (IR only, video only, overlay, picture-in-picture)
 - **DroneEngage Integration**: Communicates via UDP databus using the Andruav protocol
 - **V4L2 Output**: Writes the fused video frame to a virtual video device for consumption by other modules
 - **Calibration**: Interactive calibration for thermal-to-RGB alignment (scale, offset, rotation, alpha)
@@ -208,7 +208,7 @@ Configuration is in `de_ir_camera.config.module.json`. Key sections:
 | `camera` | `output_video_device_name` | Virtual video device name for fused output (e.g. `DE-TRK`) |
 | `camera` | `no_display` | Disable live display window |
 | `dual_camera` | `enabled` | Enable RGB+IR fusion mode |
-| `dual_camera` | `display_mode` | 1=thermal only, 2=side-by-side, 3=overlay, 4=picture-in-picture |
+| `dual_camera` | `display_mode` | 1=IR only, 2=video only, 3=overlay, 4=picture-in-picture |
 | `dual_camera` | `calibration` | Thermal-to-RGB alignment (scale, offset, rotation, alpha) |
 | `tracking` | `camera_orientation` | Mount rotation: 0=0deg, 1=90deg, 2=180deg, 3=270deg |
 | `tracking` | `camera_flipped` | Mirror image horizontally |
@@ -264,9 +264,10 @@ When display is enabled, the following keys are available:
 | Key | Action |
 |-----|--------|
 | `q` / `ESC` | Quit |
-| `1` | Side-by-side mode |
-| `2` | Overlay mode |
-| `3` | Picture-in-picture mode |
+| `1` | IR-only mode |
+| `2` | Video-only mode |
+| `3` | Overlay mode |
+| `4` | Picture-in-picture mode |
 | `+` / `-` | Increase / decrease alpha (overlay blend) |
 | `w` / `s` | Increase / decrease scale Y |
 | `d` / `a` | Increase / decrease scale X |

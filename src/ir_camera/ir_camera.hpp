@@ -104,6 +104,17 @@ public:
     void setFusionDisplayMode(int mode);
     void setFusionOverlayOptions(bool grid, bool edge);
 
+#ifdef UNIT_TEST
+    cv::Mat combineOutputFrameForTest(const cv::Mat& rgb_frame, const cv::Mat& display_frame,
+                                      bool dual_camera_enabled, int rgb_width, int rgb_height, int mode) {
+        m_dual_camera_enabled = dual_camera_enabled;
+        m_rgb_width = rgb_width;
+        m_rgb_height = rgb_height;
+        m_display_mode = mode;
+        return combineOutputFrame(rgb_frame, display_frame);
+    }
+#endif
+
     // perceive capability record fields (de.cap/1 "perceive" state defaults)
     inline const std::string& getCamId() const { return m_cam_id; }
     inline uint32_t getTargetFps() const { return m_target_fps; }
@@ -191,16 +202,16 @@ private:
 
     // Maps a point in rotated thermal-pixel space to normalized [0..1]
     // coordinates of the output (streamed) frame, following the active
-    // display mode (thermal-only, side-by-side, overlay, pip). rgb_active
+    // display mode (IR-only, video-only, overlay, pip). rgb_active
     // tells whether the current output frame is a dual-camera combine.
     cv::Point2f mapThermalToOutputPoint(const cv::Point2f& point, const bool rgb_active) const;
 
 private:
     // Dual camera helper methods
+    cv::Mat combineOutputFrame(const cv::Mat& rgb_frame, const cv::Mat& display_frame);
     cv::Mat stretchImage(const cv::Mat& image, double scale_x, double scale_y, 
                          int offset_x, int offset_y, double rotation);
     cv::Mat overlayThermalOnRGB(const cv::Mat& rgb_image, const cv::Mat& thermal_image);
-    cv::Mat sideBySide(const cv::Mat& rgb_image, const cv::Mat& thermal_image);
     cv::Mat pictureInPicture(const cv::Mat& rgb_image, const cv::Mat& thermal_image, double pip_scale = 0.3);
     bool initRGBCamera(const std::string& source_video_device);
 
@@ -244,7 +255,7 @@ private:
     // Dual camera support
     bool m_dual_camera_enabled = false;
     bool m_display_enabled = false;
-    std::atomic<int> m_display_mode {3};  // 1=separate, 2=side-by-side, 3=overlay, 4=pip
+    std::atomic<int> m_display_mode {3};  // 1=IR only, 2=video only, 3=overlay, 4=pip
     bool m_de_camera_draw = false;
     bool m_overlay_shapes_drawn = false;
     cv::VideoCapture m_rgb_capture;
