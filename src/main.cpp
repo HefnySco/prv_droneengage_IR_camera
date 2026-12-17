@@ -15,7 +15,7 @@
 #include "./de_common/de_databus/udpClient.hpp"
 #include "./de_common/de_databus/de_module.hpp"
 #include "./de_common/de_databus/de_facade_base.hpp"
-#include "./de_common/helpers/de_sim_gate.hpp"
+#include "./de_common/de_platform/de_sim_gate.hpp"
 #include "./de_common/de_sim/de_sim_context.hpp"
 #include "ir_camera/ir_camera_main.hpp"
 #include "ir_camera/ir_camera_andruav_message_parser.hpp"

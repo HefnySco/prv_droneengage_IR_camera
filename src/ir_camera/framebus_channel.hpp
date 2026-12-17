@@ -47,7 +47,7 @@
 #endif
 
 #include "../de_common/de_framebus/frame_bus.hpp"
-#include "../de_common/helpers/de_clock.hpp"
+#include "../de_common/de_platform/de_clock.hpp"
 
 namespace de
 {

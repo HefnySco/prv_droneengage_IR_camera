@@ -6,7 +6,7 @@
 #include "../de_common/de_databus/messages.hpp"
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/helpers/helpers.hpp"
-#include "../de_common/helpers/de_sim_gate.hpp"
+#include "../de_common/de_platform/de_sim_gate.hpp"
 #include "../de_common/de_libs/overlay_target.hpp"
 #if DE_SIM_BUILD
 #include "../de_common/de_sim/de_truth_writer.hpp"
